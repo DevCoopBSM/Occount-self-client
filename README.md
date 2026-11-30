@@ -46,6 +46,8 @@ flutter run --dart-define=API_HOST=http://YOUR_SERVER_IP/api/v3
 **Base URL**: `--dart-define=API_HOST` 로 주입
 **인증 방식**: 로그인 시 발급된 `KIOSK_TOKEN` → `Authorization: Bearer <token>` 헤더
 
+회원 주문의 상태 조회·SSE·취소에는 회원 JWT를 전달합니다. 비회원 주문은 생성 응답의 `guest_order_token`을 해당 결제 흐름의 메모리에만 보관하고, 후속 요청의 `X-Order-Token`으로 전달합니다. 구버전 백엔드가 토큰을 반환하지 않으면 이 헤더를 생략합니다. 주문 생성·취소에는 `X-Kiosk-Id`를 계속 전달합니다.
+
 ### 주요 흐름
 
 ```
@@ -53,9 +55,11 @@ flutter run --dart-define=API_HOST=http://YOUR_SERVER_IP/api/v3
 2. GET  /users/pre-order-info     → 사용자 이름 조회
 3. GET  /wallet/point             → 보유 포인트 조회
 4. GET  /items/{barcode}          → 바코드 상품 조회 (path param)
-5. POST /orders                   → 주문 생성 (결제 전 필수)
-6. POST /payments/execute         → 결제 실행 (PAYMENT or MIXED)
+5. POST /orders                   → 주문 생성 및 비동기 결제 시작
+6. GET  /orders/{orderId}/stream  → SSE로 결제 결과 확인 (실패 시 상태 조회 폴링)
 ```
+
+SSE와 폴링이 모두 실패하거나 취소 응답만으로 결과를 알 수 없으면 새 주문을 만들지 않습니다. **주문 상태 다시 확인**으로 같은 주문을 폴링합니다. 앱을 종료하면 메모리의 비회원 토큰은 복구할 수 없으므로, 재결제 전에 운영자가 주문 ID로 백엔드의 최종 상태를 확인해야 합니다.
 
 ### 결제 타입 결정
 

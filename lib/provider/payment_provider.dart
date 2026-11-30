@@ -31,10 +31,13 @@ class PaymentProvider extends ChangeNotifier {
   bool _isProcessingDialogVisible = false;
   bool _isPaymentInProgress = false;
   String? _currentOrderId;
+  String? _guestOrderToken;
+  bool _isGuestOrder = false;
   bool _cancelRequested = false;
   bool _isCancellationInProgress = false;
   int _activePaymentFlowId = 0;
   StreamSubscription<OrderStatusResponse>? _orderStatusSubscription;
+  Completer<OrderStatusResponse?>? _orderStatusResult;
 
   PaymentProvider(this._paymentService, this._itemService, this._chargeService);
 
@@ -110,9 +113,9 @@ class PaymentProvider extends ChangeNotifier {
   Future<void> processPayment({
     required BuildContext context,
   }) async {
+    if (_isPaymentInProgress || !context.mounted) return;
     final totalStopwatch = Stopwatch()..start();
     final authProvider = Provider.of<AuthProvider>(context, listen: false);
-    await _cancelOrderStatusSubscription();
     final flowId = ++_activePaymentFlowId;
     final cartSnapshot = authProvider.cartItems
         .map((item) => item.copyWith())
@@ -133,6 +136,8 @@ class PaymentProvider extends ChangeNotifier {
     _isProcessingDialogVisible = true;
     _isPaymentInProgress = true;
     _currentOrderId = null;
+    _guestOrderToken = null;
+    _isGuestOrder = authProvider.isGuestMode;
     _cancelRequested = false;
     _isCancellationInProgress = false;
     notifyListeners();
@@ -140,6 +145,7 @@ class PaymentProvider extends ChangeNotifier {
     _logger.info('⏱️ [PAYMENT] 결제 프로세스 시작 - 상품 ${cartSnapshot.length}개');
 
     // 결제 진행 중 모달 표시
+    final paymentContext = context;
     if (context.mounted) {
       showDialog(
         context: context,
@@ -158,7 +164,7 @@ class PaymentProvider extends ChangeNotifier {
             isChargeOnly: false,
             hasCharge: false,
             onClose: () {
-              cancelPayment(context);
+              cancelPayment(paymentContext);
             },
           );
         },
@@ -173,35 +179,34 @@ class PaymentProvider extends ChangeNotifier {
       final orderCreationStopwatch = Stopwatch()..start();
       final createdOrder = await _paymentService.createOrder(
         items: cartSnapshot,
-        isGuestMode: authProvider.isGuestMode,
+        isGuestMode: _isGuestOrder,
       );
       orderCreationStopwatch.stop();
       _logger.info(
         '⏱️ [PAYMENT] 주문 생성 완료 - ${orderCreationStopwatch.elapsedMilliseconds}ms, '
         'orderId: ${createdOrder.orderId}',
       );
-      _currentOrderId = createdOrder.orderId;
-
       if (!_isSameFlow(flowId)) {
         return;
       }
+      _currentOrderId = createdOrder.orderId;
+      _guestOrderToken = createdOrder.guestOrderToken;
 
       if (_cancelRequested) {
         _logger.info('🚫 [CANCEL] 주문 생성 후 취소 요청 감지 - cancelRequested 처리');
         if (!context.mounted) {
           return;
         }
-        await _cancelCurrentOrder(
-          context: context,
-          authProvider: authProvider,
-          flowId: flowId,
-        );
+        await cancelPayment(context);
         return;
       }
 
       final finalOrder = await _watchOrderUntilTerminal(
         createdOrder.orderId,
+        context: context,
+        flowId: flowId,
       );
+      if (finalOrder == null) return;
 
       totalStopwatch.stop();
       _logger.info(
@@ -424,21 +429,22 @@ class PaymentProvider extends ChangeNotifier {
     _logger.info('🚫 [CANCEL] _cancelCurrentOrder 호출 시작');
 
     final authProvider = Provider.of<AuthProvider>(context, listen: false);
+    final flowId = _activePaymentFlowId;
 
     try {
       await _cancelCurrentOrder(
         context: context,
         authProvider: authProvider,
-        flowId: _activePaymentFlowId,
+        flowId: flowId,
       );
     } catch (e) {
-      _logger.severe('❌ 결제 취소 실패: $e');
+      _logger.severe('❌ 결제 취소 처리 실패: ${e.runtimeType}');
       if (!context.mounted) {
         return;
       }
       await _handlePaymentError(context: context, error: e);
     } finally {
-      _resetPaymentFlowState();
+      if (_isSameFlow(flowId)) _resetPaymentFlowState();
     }
   }
 
@@ -472,8 +478,51 @@ class PaymentProvider extends ChangeNotifier {
 
   bool _isSameFlow(int flowId) => _activePaymentFlowId == flowId;
 
-  Future<OrderStatusResponse> _watchOrderUntilTerminal(String orderId) async {
-    final completer = Completer<OrderStatusResponse>();
+  Future<OrderStatusResponse?> _watchOrderUntilTerminal(
+    String orderId, {
+    required BuildContext context,
+    required int flowId,
+    bool afterCancellation = false,
+  }) async {
+    var pollingOnly = afterCancellation;
+    while (_isSameFlow(flowId) && context.mounted &&
+        (afterCancellation || !_isCancellationInProgress)) {
+      try {
+        return await _subscribeToOrderStatus(orderId, pollingOnly: pollingOnly);
+      } catch (e) {
+        if (!_isSameFlow(flowId) || !context.mounted ||
+            (!afterCancellation && _isCancellationInProgress)) return null;
+        _logger.warning('주문 상태 확인 실패 - orderId: $orderId (${e.runtimeType})');
+        final retry = await showDialog<bool>(
+          context: context,
+          barrierDismissible: false,
+          builder: (dialogContext) => PopScope(
+            canPop: false,
+            child: AlertDialog(
+              title: const Text('결제 결과 확인 필요'),
+              content: Text('주문 $orderId의 결제 결과를 확인하지 못했습니다. 새 결제를 진행하지 마세요.'),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.of(dialogContext).pop(true),
+                  child: const Text('주문 상태 다시 확인'),
+                ),
+              ],
+            ),
+          ),
+        );
+        if (retry != true) return null;
+        pollingOnly = true;
+      }
+    }
+    return null;
+  }
+
+  Future<OrderStatusResponse?> _subscribeToOrderStatus(
+    String orderId, {
+    required bool pollingOnly,
+  }) {
+    final completer = Completer<OrderStatusResponse?>();
+    _orderStatusResult = completer;
     OrderStatusResponse? lastStatus;
     final watchStopwatch = Stopwatch()..start();
     String? previousStatus;
@@ -481,8 +530,12 @@ class PaymentProvider extends ChangeNotifier {
 
     _logger.info('⏱️ [ORDER] 주문 상태 감시 시작 - orderId: $orderId');
 
-    await _cancelOrderStatusSubscription();
-    _orderStatusSubscription = _paymentService.watchOrderStatus(orderId).listen(
+    _orderStatusSubscription = _paymentService.watchOrderStatus(
+      orderId,
+      isGuestMode: _isGuestOrder,
+      guestOrderToken: _guestOrderToken,
+      pollingOnly: pollingOnly,
+    ).listen(
       (status) {
         final now = DateTime.now();
         if (previousStatus != null && previousStatusTime != null) {
@@ -532,6 +585,7 @@ class PaymentProvider extends ChangeNotifier {
           completer.completeError(e);
         }
       },
+      cancelOnError: true,
     );
 
     return completer.future;
@@ -542,6 +596,8 @@ class PaymentProvider extends ChangeNotifier {
     _isProcessingDialogVisible = false;
     _isPaymentInProgress = false;
     _currentOrderId = null;
+    _guestOrderToken = null;
+    _isGuestOrder = false;
     _cancelRequested = false;
     _isCancellationInProgress = false;
     unawaited(_cancelOrderStatusSubscription());
@@ -551,8 +607,12 @@ class PaymentProvider extends ChangeNotifier {
   }
 
   Future<void> _cancelOrderStatusSubscription() async {
-    await _orderStatusSubscription?.cancel();
+    final subscription = _orderStatusSubscription;
+    final result = _orderStatusResult;
     _orderStatusSubscription = null;
+    _orderStatusResult = null;
+    if (result != null && !result.isCompleted) result.complete(null);
+    await subscription?.cancel();
   }
 
   Future<void> _closeProcessingDialog(BuildContext context) async {
@@ -687,34 +747,29 @@ class PaymentProvider extends ChangeNotifier {
       _logger.info('🚫 [CANCEL] orderId가 null - cancelRequested = true');
       return;
     }
+    final isGuestOrder = _isGuestOrder;
+    final guestOrderToken = _guestOrderToken;
 
     _isCancellationInProgress = true;
-    // SSE 구독 취소는 백그라운드에서 처리 — cancel API를 먼저 호출
     unawaited(_cancelOrderStatusSubscription());
 
-    OrderStatusResponse cancelResponse;
     try {
-      cancelResponse = await _paymentService.cancelOrder(
+      await _paymentService.cancelOrder(
         orderId: orderId,
-        isGuestMode: authProvider.isGuestMode,
+        isGuestMode: isGuestOrder,
+        guestOrderToken: guestOrderToken,
       );
-    } on ApiException catch (e) {
-      if (e.code != ApiErrorCode.conflict) {
-        rethrow;
-      }
-
-      _logger.info('ℹ️ 취소 요청 중 상태 경합 발생 - 최종 주문 상태 재조회');
-      cancelResponse = await _paymentService.getOrderStatus(orderId);
+    } catch (e) {
+      _logger.warning('취소 요청 결과 확인 필요 - orderId: $orderId (${e.runtimeType})');
     }
 
-    // 취소 API 응답이 CANCEL_REQUESTED이면 즉시 취소 완료로 처리 (SSE 대기 불필요)
-    final isCancelCompleted =
-        cancelResponse.status == OrderStatus.cancelRequested ||
-            cancelResponse.status == OrderStatus.cancelled;
-
-    final finalStatus = (cancelResponse.isTerminal || isCancelCompleted)
-        ? cancelResponse
-        : await _paymentService.watchOrderStatus(orderId).last;
+    final finalStatus = await _watchOrderUntilTerminal(
+      orderId,
+      context: context,
+      flowId: flowId,
+      afterCancellation: true,
+    );
+    if (finalStatus == null) return;
 
     if (!_isSameFlow(flowId)) {
       return;
@@ -726,8 +781,7 @@ class PaymentProvider extends ChangeNotifier {
 
     // isCancelled를 먼저 계산하고 cart를 비운다.
     // _closeProcessingDialog 이후 context가 unmount될 수 있으므로 그 이전에 처리.
-    final isCancelled = finalStatus.status == OrderStatus.cancelled ||
-        finalStatus.status == OrderStatus.cancelRequested;
+    final isCancelled = finalStatus.status == OrderStatus.cancelled;
 
     if (isCancelled && authProvider.isGuestMode) {
       authProvider.clearCart();
@@ -792,6 +846,7 @@ class PaymentProvider extends ChangeNotifier {
 
   @override
   void dispose() {
+    ++_activePaymentFlowId;
     unawaited(_cancelOrderStatusSubscription());
     super.dispose();
   }

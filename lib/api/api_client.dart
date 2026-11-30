@@ -56,6 +56,7 @@ class ApiClient {
     // 명세서상 /items/** 는 인증 불필요. 인증이 필요 없는 공개 API는 false 전달
     bool requiresAuth = true,
     bool includeKioskId = false,
+    Map<String, String> extraHeaders = const {},
   }) async {
     try {
       final uri = Uri.parse('${apiConfig.API_HOST}$endpoint')
@@ -64,6 +65,7 @@ class ApiClient {
         requiresAuth: requiresAuth,
         includeKioskId: includeKioskId,
       );
+      headers.addAll(extraHeaders);
 
       final stopwatch = Stopwatch()..start();
       final response = await client.get(
@@ -143,6 +145,7 @@ class ApiClient {
     bool requiresAuth = true,
     bool includeKioskId = false,
     List<int> successStatusCodes = const [200],
+    Map<String, String> extraHeaders = const {},
   }) async {
     try {
       final uri = Uri.parse('${apiConfig.API_HOST}$endpoint');
@@ -151,6 +154,7 @@ class ApiClient {
         requiresAuth: requiresAuth,
         includeKioskId: includeKioskId,
       );
+      headers.addAll(extraHeaders);
 
       final stopwatch = Stopwatch()..start();
       final response = data == null
