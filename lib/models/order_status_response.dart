@@ -5,6 +5,7 @@ class OrderStatus {
   static const String completed = 'COMPLETED';
   static const String failed = 'FAILED';
   static const String cancelRequested = 'CANCEL_REQUESTED';
+  static const String compensating = 'COMPENSATING';
   static const String cancelled = 'CANCELLED';
   static const String compensationFailed = 'COMPENSATION_FAILED';
   static const String timedOut = 'TIMED_OUT';
@@ -16,6 +17,7 @@ class OrderStatus {
     completed,
     failed,
     cancelRequested,
+    compensating,
     cancelled,
     compensationFailed,
     timedOut,
@@ -29,13 +31,13 @@ class OrderStatus {
     timedOut,
   };
 
-  /// SSE event type 문자열을 OrderStatus 상수로 변환한다.
-  /// 명세서 SSE event types: order_accepted, payment_requested,
-  /// completed, failed, cancel_requested, cancelled, timed_out
-  static String fromSseEventType(String eventType) {
+  /// Unknown SSE events are not confirmed order states.
+  static String? fromSseEventType(String eventType) {
     switch (eventType) {
       case 'order_accepted':
         return orderAccepted;
+      case 'stock_confirmed':
+        return processing;
       case 'payment_requested':
         return paymentRequested;
       case 'completed':
@@ -44,12 +46,16 @@ class OrderStatus {
         return failed;
       case 'cancel_requested':
         return cancelRequested;
+      case 'compensating':
+        return compensating;
       case 'cancelled':
         return cancelled;
+      case 'compensation_failed':
+        return compensationFailed;
       case 'timed_out':
         return timedOut;
       default:
-        return failed;
+        return null;
     }
   }
 }
@@ -58,11 +64,13 @@ class OrderStatusResponse {
   final String orderId;
   final String status;
   final String? failureReason;
+  final String? guestOrderToken;
 
   const OrderStatusResponse({
     required this.orderId,
     required this.status,
     this.failureReason,
+    this.guestOrderToken,
   });
 
   bool get isTerminal => OrderStatus.terminalStatuses.contains(status);
@@ -70,8 +78,9 @@ class OrderStatusResponse {
   factory OrderStatusResponse.fromJson(Map<String, dynamic> json) {
     return OrderStatusResponse(
       orderId: (json['order_id'] ?? '').toString(),
-      status: json['status'] as String? ?? OrderStatus.failed,
+      status: json['status'] as String? ?? '',
       failureReason: json['failure_reason'] as String?,
+      guestOrderToken: json['guest_order_token'] as String?,
     );
   }
 
@@ -83,9 +92,10 @@ class OrderStatusResponse {
     required String eventType,
     required Map<String, dynamic> data,
   }) {
+    final status = OrderStatus.fromSseEventType(eventType);
     return OrderStatusResponse(
       orderId: orderId,
-      status: OrderStatus.fromSseEventType(eventType),
+      status: status ?? '',
       failureReason: data['failure_reason'] as String?,
     );
   }

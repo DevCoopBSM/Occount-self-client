@@ -173,11 +173,10 @@ class AuthProvider with ChangeNotifier {
     } catch (e) {
       _resetPrefetchedLogin();
       _isLoading = false;
-      _logger.severe('❌ login() catch (타입: ${e.runtimeType}): $e');
+      _logger.severe('❌ 로그인 실패: ${e.runtimeType}');
 
       if (e is ApiException) {
-        _logger.severe(
-            '❌ ApiException - code: ${e.code}, message: ${e.message}, status: ${e.status}');
+        _logger.severe('❌ ApiException - code: ${e.code.code}');
 
         if (e.code.code == 'DEFAULT_PIN_IN_USE') {
           // code.code로 정확한 에러 코드 비교
@@ -246,7 +245,7 @@ class AuthProvider with ChangeNotifier {
       final token = await _authService.requestLoginToken(codeNumber, pin);
       return _PrefetchedLoginResult(success: true, token: token);
     } catch (e) {
-      _logger.severe('❌ prefetch login token 실패 (타입: ${e.runtimeType}): $e');
+      _logger.severe('❌ 로그인 토큰 사전 요청 실패: ${e.runtimeType}');
 
       if (e is ApiException) {
         return _PrefetchedLoginResult(

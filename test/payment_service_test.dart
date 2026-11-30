@@ -3,10 +3,12 @@ import 'dart:convert';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
+import 'package:logging/logging.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:occount_self/api/api_client.dart';
 import 'package:occount_self/api/api_config.dart';
+import 'package:occount_self/exception/api_exception.dart';
 import 'package:occount_self/exception/payment_exception.dart';
 import 'package:occount_self/models/cart_item.dart';
 import 'package:occount_self/models/order_status_response.dart';
@@ -21,6 +23,84 @@ class _TestApiConfig extends ApiConfig {
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+
+  group('Credential logging', () {
+    final logs = <String>[];
+
+    setUp(() {
+      logs.clear();
+      final logger = Logger.root;
+      final previousLevel = logger.level;
+      logger.level = Level.ALL;
+      final subscription = logger.onRecord.listen((record) {
+        logs.add(record.message);
+      });
+      addTearDown(() async {
+        await subscription.cancel();
+        logger.level = previousLevel;
+      });
+    });
+
+    test('order creation does not log guest tokens or member JWTs', () async {
+      const guestToken = 'test-guest-token-not-for-logs';
+      const memberJwt = 'test-member-jwt-not-for-logs';
+      await _setPrefs(kioskId: 'KIOSK-001', accessToken: memberJwt);
+      final service = _buildService(MockClient((request) async {
+        final isGuest = request.headers['Authorization'] == null;
+        return http.Response(
+          jsonEncode({
+            'order_id': isGuest ? 'guest-order' : 'member-order',
+            'status': 'PROCESSING',
+            if (isGuest) 'guest_order_token': guestToken,
+          }),
+          202,
+        );
+      }));
+
+      final guestOrder = await service.createOrder(
+        items: _sampleItems(),
+        isGuestMode: true,
+      );
+      final memberOrder = await service.createOrder(items: _sampleItems());
+
+      expect(guestOrder.orderId, 'guest-order');
+      expect(guestOrder.guestOrderToken, guestToken);
+      expect(guestOrder.toJson().containsKey('guest_order_token'), isFalse);
+      expect(memberOrder.orderId, 'member-order');
+      expect(logs.join('\n'), isNot(contains(guestToken)));
+      expect(logs.join('\n'), isNot(contains(memberJwt)));
+    });
+
+    test('login logs omit PIN, barcode, JWT and malformed response body',
+        () async {
+      const pin = '987654';
+      const barcode = 'test-login-barcode';
+      const jwt = 'test-login-jwt-not-for-logs';
+      const malformedBody = 'not-json-with-sensitive-content';
+      await _setPrefs();
+      var rejectLogin = false;
+      final client = ApiClient(
+        client: MockClient((_) async => rejectLogin
+            ? http.Response(malformedBody, 401)
+            : http.Response('', 201, headers: {'Authorization': 'Bearer $jwt'})),
+        apiConfig: _TestApiConfig(),
+        kioskConfigService: KioskConfigService(),
+      );
+      final payload = {'user_barcode': barcode, 'user_pin': pin};
+
+      expect(await client.postForHeader('/auth/kiosk/login', payload), jwt);
+      rejectLogin = true;
+      await expectLater(
+        client.postForHeader('/auth/kiosk/login', payload),
+        throwsA(isA<ApiException>()),
+      );
+
+      final output = logs.join('\n');
+      for (final secret in [pin, barcode, jwt, malformedBody]) {
+        expect(output, isNot(contains(secret)));
+      }
+    });
+  });
 
   group('PaymentService', () {
     setUp(() {
@@ -42,26 +122,16 @@ void main() {
           expect(request.headers['X-Kiosk-Id'], 'KIOSK-001');
 
           final body = jsonDecode(request.body) as Map<String, dynamic>;
-          expect(body['kioskId'], 'KIOSK-001');
-          expect(body['totalAmount'], 9500);
-          expect(body['orderInfos'], [
-            {
-              'itemId': 1,
-              'itemName': '아메리카노',
-              'itemPrice': 3000,
-              'quantity': 2,
-            },
-            {
-              'itemId': 2,
-              'itemName': '카페라떼',
-              'itemPrice': 3500,
-              'quantity': 1,
-            },
-          ]);
+          expect(body, {
+            'items': [
+              {'item_id': 1, 'quantity': 2},
+              {'item_id': 2, 'quantity': 1},
+            ],
+          });
 
           return http.Response(
             jsonEncode({
-              'orderId': 'order-1',
+              'order_id': 'order-1',
               'status': 'PROCESSING',
             }),
             202,
@@ -93,7 +163,7 @@ void main() {
 
           return http.Response(
             jsonEncode({
-              'orderId': 'order-2',
+              'order_id': 'order-2',
               'status': 'PROCESSING',
             }),
             202,
@@ -124,21 +194,20 @@ void main() {
       );
     });
 
-    test('getOrderStatus polls public endpoint without auth header', () async {
-      await _setPrefs(kioskId: 'KIOSK-001');
+    test('member status uses the owner JWT', () async {
+      await _setPrefs(accessToken: 'owner-jwt');
 
       final service = _buildService(
         MockClient((request) async {
           expect(request.method, 'GET');
           expect(request.url.toString(), 'http://localhost/orders/order-3');
-          expect(request.headers.containsKey('Authorization'), isFalse);
-          expect(request.headers['X-Kiosk-Id'], 'KIOSK-001');
+          expect(request.headers['Authorization'], 'Bearer owner-jwt');
+          expect(request.headers['X-Order-Token'], isNull);
 
           return http.Response(
             jsonEncode({
-              'orderId': 'order-3',
+              'order_id': 'order-3',
               'status': 'PROCESSING',
-              'failureReason': null,
             }),
             200,
             headers: {'content-type': 'application/json'},
@@ -146,7 +215,7 @@ void main() {
         }),
       );
 
-      final response = await service.getOrderStatus('order-3');
+      final response = await service.getOrderStatus('order-3', isGuestMode: false);
 
       expect(response.orderId, 'order-3');
       expect(response.status, OrderStatus.processing);
@@ -155,7 +224,7 @@ void main() {
 
     test('watchOrderStatus receives SSE updates and closes on terminal state',
         () async {
-      await _setPrefs(kioskId: 'KIOSK-001');
+      await _setPrefs(accessToken: 'owner-jwt');
 
       final service = _buildService(
         _StreamingTestClient((request) async {
@@ -163,34 +232,38 @@ void main() {
           expect(
               request.url.toString(), 'http://localhost/orders/order-4/stream');
           expect(request.headers['Accept'], 'text/event-stream');
-          expect(request.headers.containsKey('Authorization'), isFalse);
-          expect(request.headers['X-Kiosk-Id'], 'KIOSK-001');
+          expect(request.headers['Authorization'], 'Bearer owner-jwt');
 
           return _streamResponse(
             [
-              'data: {"orderId":"order-4","status":"PROCESSING","failureReason":null}\n\n',
-              'data: {"orderId":"order-4","status":"COMPLETED","failureReason":null}\n\n',
+              'event: stock_confirmed\ndata: {}\n\n',
+              'event: heartbeat\ndata: {}\n\n',
+              'event: compensating\ndata: {}\n\n',
+              'event: completed\ndata: {}\n\n',
             ],
           );
         }),
       );
 
-      final events = await service.watchOrderStatus('order-4').toList();
+      final events = await service.watchOrderStatus('order-4', isGuestMode: false).toList();
 
       expect(events.map((event) => event.status), [
         OrderStatus.processing,
+        OrderStatus.compensating,
         OrderStatus.completed,
       ]);
     });
 
-    test('watchOrderStatus falls back to single status fetch on SSE error',
+    test('guest status falls back to polling with the same token after SSE error',
         () async {
-      await _setPrefs(kioskId: 'KIOSK-001');
+      await _setPrefs(accessToken: 'unrelated-member-jwt');
 
       var streamRequestCount = 0;
       var fallbackRequestCount = 0;
       final service = _buildService(
         _StreamingTestClient((request) async {
+          expect(request.headers['X-Order-Token'], 'guest-5-token');
+          expect(request.headers['Authorization'], isNull);
           if (request.url.path == '/orders/order-5/stream') {
             streamRequestCount += 1;
             return _jsonStreamedResponse(
@@ -204,9 +277,9 @@ void main() {
             return _jsonStreamedResponse(
               200,
               {
-                'orderId': 'order-5',
+                'order_id': 'order-5',
                 'status': 'COMPLETED',
-                'failureReason': null,
+                'failure_reason': null,
               },
             );
           }
@@ -215,7 +288,11 @@ void main() {
         }),
       );
 
-      final events = await service.watchOrderStatus('order-5').toList();
+      final events = await service.watchOrderStatus(
+        'order-5',
+        isGuestMode: true,
+        guestOrderToken: 'guest-5-token',
+      ).toList();
 
       expect(streamRequestCount, 1);
       expect(fallbackRequestCount, 1);
@@ -224,9 +301,9 @@ void main() {
       expect(events.single.status, OrderStatus.completed);
     });
 
-    test('cancelOrder posts to cancel endpoint without auth for guest mode',
+    test('guest cancellation sends the order token and kiosk ID',
         () async {
-      await _setPrefs(kioskId: 'KIOSK-001');
+      await _setPrefs(kioskId: 'KIOSK-001', accessToken: 'unrelated-member-jwt');
 
       late http.Request capturedRequest;
       final service = _buildService(
@@ -235,9 +312,9 @@ void main() {
 
           return http.Response(
             jsonEncode({
-              'orderId': 'order-6',
+              'order_id': 'order-6',
               'status': 'CANCEL_REQUESTED',
-              'failureReason': '사용자에 의해 주문이 취소되었습니다',
+              'failure_reason': '사용자에 의해 주문이 취소되었습니다',
             }),
             200,
             headers: {'content-type': 'application/json; charset=utf-8'},
@@ -248,6 +325,7 @@ void main() {
       final response = await service.cancelOrder(
         orderId: 'order-6',
         isGuestMode: true,
+        guestOrderToken: 'guest-6-token',
       );
 
       expect(capturedRequest.method, 'POST');
@@ -256,6 +334,7 @@ void main() {
         'http://localhost/orders/order-6/cancel',
       );
       expect(capturedRequest.headers.containsKey('Authorization'), isFalse);
+      expect(capturedRequest.headers['X-Order-Token'], 'guest-6-token');
       expect(capturedRequest.headers['X-Kiosk-Id'], 'KIOSK-001');
       expect(response.status, OrderStatus.cancelRequested);
       expect(response.failureReason, '사용자에 의해 주문이 취소되었습니다');

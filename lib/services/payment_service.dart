@@ -1,7 +1,6 @@
 import 'dart:convert';
 import 'package:http/http.dart' as http;
 import 'package:logging/logging.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 import '../api/api_client.dart';
 import '../api/api_endpoints.dart';
 import '../models/item_response.dart';
@@ -79,14 +78,13 @@ class PaymentService {
   }) async {
     try {
       _logger.info('💰 주문 생성 API 요청 시작');
-
-      // 🔍 디버깅: 토큰 확인 (게스트 모드가 아닌 경우에만)
-      if (!isGuestMode) {
-        final prefs = await SharedPreferences.getInstance();
-        final token = prefs.getString('accessToken');
-        _logger.info('🔑 [ORDER API] 저장된 전체 토큰: $token');
-      } else {
-        _logger.info('👤 [ORDER API] 게스트 모드로 주문 생성');
+      final kioskId = await _kioskConfigService.getKioskId();
+      if (kioskId == null || kioskId.isEmpty) {
+        throw PaymentException(
+          code: 'KIOSK_ID_MISSING',
+          message: '키오스크 ID가 설정되지 않았습니다.',
+          status: 400,
+        );
       }
 
       // 주문 생성
@@ -99,35 +97,12 @@ class PaymentService {
             .toList(),
       );
 
-      // 🔍 디버깅: 요청 내용 상세 로그
-      final requestBody = orderRequest.toJson();
-      _logger.info('📤 [ORDER API] ========== 주문 요청 시작 ==========');
-      _logger.info('📤 [ORDER API] 요청 URL: ${ApiEndpoints.createOrder}');
-      _logger.info('📤 [ORDER API] 게스트 모드: $isGuestMode');
-      _logger.info('📤 [ORDER API] 인증 필요: ${!isGuestMode}');
-      _logger.info('📤 [ORDER API] 전체 요청 Body: $requestBody');
-      _logger.info('📤 [ORDER API] 상품 개수: ${items.length}');
-
-      // 각 상품 상세 정보
-      for (int i = 0; i < items.length; i++) {
-        final item = items[i];
-        _logger.info(
-            '📤 [ORDER API] 상품[$i]: ID=${item.itemId}, 코드="${item.itemCode}", 이름="${item.itemName}", 수량=${item.quantity}, 가격=${item.itemPrice}, 카테고리="${item.itemCategory}"');
-      }
-
-      _logger.info('📤 [ORDER API] ========================================');
+      _logger.info('📤 [ORDER API] 게스트 모드: $isGuestMode, 상품 개수: ${items.length}');
 
       final response = await _apiClient.post<OrderStatusResponse>(
         ApiEndpoints.createOrder,
         orderRequest.toJson(),
-        (json) {
-          _logger.info('📥 [ORDER API] ========== 주문 응답 수신 ==========');
-          _logger.info('📥 [ORDER API] 응답 성공');
-          _logger.info('📥 [ORDER API] 응답 Body: ${json ?? "NULL/EMPTY"}');
-          _logger.info('📥 [ORDER API] 응답 타입: ${json.runtimeType}');
-          _logger.info('📥 [ORDER API] ======================================');
-          return OrderStatusResponse.fromJson(json as Map<String, dynamic>);
-        },
+        (json) => OrderStatusResponse.fromJson(json as Map<String, dynamic>),
         requiresAuth: !isGuestMode,
         includeKioskId: true,
         successStatusCodes: const [202],
@@ -137,18 +112,10 @@ class PaymentService {
           '✅ [ORDER API] 생성 완료 - orderId: ${response.orderId}, status: ${response.status}');
       return response;
     } catch (e) {
-      // 🔍 디버깅: 에러 상세 정보 로그
-      _logger.severe('❌ 주문 생성 실패: $e');
-      _logger.severe('❌ 에러 타입: ${e.runtimeType}');
+      _logger.severe('❌ 주문 생성 실패: ${e.runtimeType}');
       if (e is ApiException) {
-        _logger.severe(
-            '❌ [ApiException] 코드: ${e.code.code}, 메시지: ${e.message}, HTTP상태: ${e.code.statusCode}');
+        _logger.severe('❌ [ApiException] 코드: ${e.code.code}');
       }
-      if (e is PaymentException) {
-        _logger.severe(
-            '❌ [PaymentException] 코드: ${e.code}, 메시지: ${e.message}, 상태: ${e.status}');
-      }
-      _logger.severe('❌ 스택 트레이스: ${StackTrace.current}');
 
       if (e is ApiException) rethrow;
       if (e is PaymentException) rethrow;
@@ -160,13 +127,20 @@ class PaymentService {
     }
   }
 
-  Future<OrderStatusResponse> getOrderStatus(String orderId) async {
+  Future<OrderStatusResponse> getOrderStatus(
+    String orderId, {
+    required bool isGuestMode,
+    String? guestOrderToken,
+  }) async {
     try {
       return await _apiClient.get<OrderStatusResponse>(
         ApiEndpoints.getOrderStatus(orderId),
         (json) => OrderStatusResponse.fromJson(json as Map<String, dynamic>),
-        requiresAuth: false,
-        includeKioskId: false,
+        requiresAuth: !isGuestMode,
+        extraHeaders: {
+          if (isGuestMode && guestOrderToken != null)
+            'X-Order-Token': guestOrderToken,
+        },
       );
     } catch (e) {
       _logger.severe('❌ 주문 상태 조회 실패: $e');
@@ -177,18 +151,39 @@ class PaymentService {
   /// config에 따라 SSE 또는 폴링으로 주문 상태를 구독한다.
   Stream<OrderStatusResponse> watchOrderStatus(
     String orderId, {
+    required bool isGuestMode,
+    String? guestOrderToken,
+    bool pollingOnly = false,
     Duration timeout = orderStatusStreamTimeout,
   }) async* {
-    final isSse = await _kioskConfigService.isSseModeEnabled();
+    final isSse = !pollingOnly && await _kioskConfigService.isSseModeEnabled();
     if (isSse) {
-      yield* _watchOrderStatusViaSse(orderId, timeout: timeout);
-    } else {
-      yield* _watchOrderStatusViaPolling(orderId, timeout: timeout);
+      try {
+        await for (final status in _watchOrderStatusViaSse(
+          orderId,
+          isGuestMode: isGuestMode,
+          guestOrderToken: guestOrderToken,
+          timeout: timeout,
+        )) {
+          yield status;
+        }
+        return;
+      } catch (e) {
+        _logger.warning('SSE stopped; polling order $orderId (${e.runtimeType})');
+      }
     }
+    yield* _watchOrderStatusViaPolling(
+      orderId,
+      isGuestMode: isGuestMode,
+      guestOrderToken: guestOrderToken,
+      timeout: timeout,
+    );
   }
 
   Stream<OrderStatusResponse> _watchOrderStatusViaPolling(
     String orderId, {
+    required bool isGuestMode,
+    required String? guestOrderToken,
     required Duration timeout,
   }) async* {
     const pollInterval = Duration(milliseconds: 500);
@@ -196,7 +191,11 @@ class PaymentService {
     final pollStopwatch = Stopwatch()..start();
 
     while (true) {
-      final status = await getOrderStatus(orderId);
+      final status = await getOrderStatus(
+        orderId,
+        isGuestMode: isGuestMode,
+        guestOrderToken: guestOrderToken,
+      );
       pollStopwatch.stop();
       _logger.info(
         '⏱️ [POLL] 상태 수신 - orderId: $orderId, status: ${status.status}, '
@@ -224,16 +223,20 @@ class PaymentService {
 
   Stream<OrderStatusResponse> _watchOrderStatusViaSse(
     String orderId, {
+    required bool isGuestMode,
+    required String? guestOrderToken,
     required Duration timeout,
   }) async* {
     final uri = Uri.parse(
       '${_apiClient.apiConfig.API_HOST}${ApiEndpoints.getOrderStatusStream(orderId)}',
     );
 
-    // 명세서: PERMIT_ALL — 인증 불필요
     final request = http.Request('GET', uri);
     request.headers['Accept'] = 'text/event-stream';
     request.headers['Cache-Control'] = 'no-cache';
+    if (isGuestMode && guestOrderToken != null) {
+      request.headers['X-Order-Token'] = guestOrderToken;
+    }
 
     _logger.info('📡 SSE 연결 시작 - orderId: $orderId, url: $uri');
 
@@ -241,7 +244,7 @@ class PaymentService {
     http.StreamedResponse response;
     try {
       sseStopwatch.start();
-      response = await _apiClient.client.send(request);
+      response = await _apiClient.send(request, requiresAuth: !isGuestMode);
       sseStopwatch.stop();
       _logger.info(
         '⏱️ [SSE] 연결 수립 - ${sseStopwatch.elapsedMilliseconds}ms',
@@ -289,7 +292,7 @@ class PaymentService {
               try {
                 json = jsonDecode(data) as Map<String, dynamic>;
               } catch (e) {
-                _logger.severe('❌ SSE 데이터 파싱 실패 - event: $type, data: $data, error: $e');
+                _logger.warning('Invalid SSE data: ${e.runtimeType}');
                 continue;
               }
             } else {
@@ -301,6 +304,7 @@ class PaymentService {
               eventType: type,
               data: json,
             );
+            if (status.status.isEmpty) continue;
             _logger.info(
               '⏱️ [SSE] 이벤트 수신 - event: $type, status: ${status.status}, '
               '${eventStopwatch.elapsedMilliseconds}ms',
@@ -332,6 +336,7 @@ class PaymentService {
   Future<OrderStatusResponse> cancelOrder({
     required String orderId,
     bool isGuestMode = false,
+    String? guestOrderToken,
   }) async {
     _logger.info('🚫 주문 취소 요청 - orderId: $orderId, guestMode: $isGuestMode');
     try {
@@ -341,6 +346,10 @@ class PaymentService {
         (json) => OrderStatusResponse.fromJson(json as Map<String, dynamic>),
         requiresAuth: !isGuestMode,
         includeKioskId: true,
+        extraHeaders: {
+          if (isGuestMode && guestOrderToken != null)
+            'X-Order-Token': guestOrderToken,
+        },
       );
       _logger.info('✅ 주문 취소 완료 - orderId: $orderId, status: ${result.status}');
       return result;
@@ -361,6 +370,8 @@ class PaymentService {
     );
     final finalStatus = await watchOrderStatus(
       createdOrder.orderId,
+      isGuestMode: isGuestMode,
+      guestOrderToken: createdOrder.guestOrderToken,
     ).last;
 
     if (finalStatus.status != OrderStatus.completed) {

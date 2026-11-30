@@ -56,6 +56,7 @@ class ApiClient {
     // 명세서상 /items/** 는 인증 불필요. 인증이 필요 없는 공개 API는 false 전달
     bool requiresAuth = true,
     bool includeKioskId = false,
+    Map<String, String> extraHeaders = const {},
   }) async {
     try {
       final uri = Uri.parse('${apiConfig.API_HOST}$endpoint')
@@ -64,6 +65,7 @@ class ApiClient {
         requiresAuth: requiresAuth,
         includeKioskId: includeKioskId,
       );
+      headers.addAll(extraHeaders);
 
       final stopwatch = Stopwatch()..start();
       final response = await client.get(
@@ -143,6 +145,7 @@ class ApiClient {
     bool requiresAuth = true,
     bool includeKioskId = false,
     List<int> successStatusCodes = const [200],
+    Map<String, String> extraHeaders = const {},
   }) async {
     try {
       final uri = Uri.parse('${apiConfig.API_HOST}$endpoint');
@@ -151,11 +154,7 @@ class ApiClient {
         requiresAuth: requiresAuth,
         includeKioskId: includeKioskId,
       );
-
-      // 🔍 디버깅: 실제 HTTP 요청 로그
-      _logger.info('🚀 [HTTP POST] URL: $uri');
-      _logger.info('🚀 [HTTP POST] Headers: $headers');
-      _logger.info('🚀 [HTTP POST] Body: ${jsonEncode(data)}');
+      headers.addAll(extraHeaders);
 
       final stopwatch = Stopwatch()..start();
       final response = data == null
@@ -170,10 +169,6 @@ class ApiClient {
             ).timeout(_requestTimeout);
       stopwatch.stop();
 
-      // 🔍 디버깅: 실제 HTTP 응답 로그
-      _logger.info('📥 [HTTP RESPONSE] Status: ${response.statusCode}');
-      _logger.info('📥 [HTTP RESPONSE] Headers: ${response.headers}');
-      _logger.info('📥 [HTTP RESPONSE] Body: ${utf8.decode(response.bodyBytes)}');
       _logger.info(
         '⏱️ [POST] $endpoint - ${stopwatch.elapsedMilliseconds}ms '
         '(status: ${response.statusCode})',
@@ -199,7 +194,7 @@ class ApiClient {
           errorCode = errorJson['message'];
           errorMessage = errorJson['message'];
         } catch (e) {
-          _logger.severe('❌ 응답 파싱 에러: $e');
+          _logger.severe('❌ 응답 파싱 에러: ${e.runtimeType}');
         }
       }
 
@@ -229,10 +224,6 @@ class ApiClient {
       // 로그인은 인증 불필요
       final headers = await _getHeaders(requiresAuth: false);
 
-      _logger.info('🚀 [LOGIN POST] URL: $uri');
-      _logger.info('🚀 [LOGIN POST] Request Headers: $headers');
-      _logger.info('🚀 [LOGIN POST] Request Body: ${jsonEncode(data)}');
-
       final stopwatch = Stopwatch()..start();
       final response = await client.post(
         uri,
@@ -241,9 +232,6 @@ class ApiClient {
       ).timeout(_requestTimeout);
       stopwatch.stop();
 
-      _logger.info('📥 [LOGIN RESPONSE] Status: ${response.statusCode}');
-      _logger.info('📥 [LOGIN RESPONSE] Response Headers: ${response.headers}');
-      _logger.info('📥 [LOGIN RESPONSE] Response Body: ${utf8.decode(response.bodyBytes)}');
       _logger.info(
         '⏱️ [LOGIN] $endpoint - ${stopwatch.elapsedMilliseconds}ms '
         '(status: ${response.statusCode})',
@@ -254,9 +242,6 @@ class ApiClient {
         // HTTP 헤더는 case-insensitive이므로 소문자와 대문자 모두 확인
         final authHeader = response.headers['authorization'] ??
             response.headers['Authorization'];
-
-        _logger.info('🔑 Authorization 헤더: $authHeader');
-
         if (authHeader == null || !authHeader.startsWith('Bearer ')) {
           _logger.severe('❌ Authorization 헤더 없음 또는 형식 오류');
           _logger.severe('❌ 사용 가능한 헤더들: ${response.headers.keys.toList()}');
@@ -281,7 +266,7 @@ class ApiClient {
           errorCode = errorJson['message'];
           errorMessage = errorJson['message'];
         } catch (e) {
-          _logger.severe('❌ 응답 바디 파싱 에러: $e / 원본 바디: ${utf8.decode(response.bodyBytes)}');
+          _logger.severe('❌ 응답 바디 파싱 에러: ${e.runtimeType}');
         }
       }
 
@@ -294,7 +279,7 @@ class ApiClient {
         _logger.severe('❌ 로그인 요청 타임아웃');
         throw ApiException.fromErrorCode(ApiErrorCode.connectionTimeout);
       }
-      _logger.severe('❌ postForHeader 예외 (타입: ${e.runtimeType}): $e');
+      _logger.severe('❌ postForHeader 예외: ${e.runtimeType}');
       throw ApiException.fromErrorCode(ApiErrorCode.serverError);
     }
   }
