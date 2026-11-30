@@ -227,15 +227,13 @@ class PaymentProvider extends ChangeNotifier {
       _logger.severe(
         '⏱️ [PAYMENT] 결제 프로세스 실패 - ${totalStopwatch.elapsedMilliseconds}ms',
       );
-      _logger.severe('❌ 결제 처리 실패: $e');
       _logger.severe('❌ 에러 타입: ${e.runtimeType}');
 
       if (e is ApiException) {
-        _logger
-            .severe('❌ [ApiException] 코드: ${e.code.code}, 메시지: ${e.message}');
+        _logger.severe('❌ [ApiException] 코드: ${e.code.code}');
       }
       if (e is PaymentException) {
-        _logger.severe('❌ [PaymentException] 코드: ${e.code}, 메시지: ${e.message}');
+        _logger.severe('❌ [PaymentException] 코드: ${e.code}');
       }
 
       if (!_isSameFlow(flowId) || _isCancellationInProgress) {

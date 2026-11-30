@@ -1,7 +1,6 @@
 import 'dart:convert';
 import 'package:http/http.dart' as http;
 import 'package:logging/logging.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 import '../api/api_client.dart';
 import '../api/api_endpoints.dart';
 import '../models/item_response.dart';
@@ -80,15 +79,6 @@ class PaymentService {
     try {
       _logger.info('💰 주문 생성 API 요청 시작');
 
-      // 🔍 디버깅: 토큰 확인 (게스트 모드가 아닌 경우에만)
-      if (!isGuestMode) {
-        final prefs = await SharedPreferences.getInstance();
-        final token = prefs.getString('accessToken');
-        _logger.info('🔑 [ORDER API] 저장된 전체 토큰: $token');
-      } else {
-        _logger.info('👤 [ORDER API] 게스트 모드로 주문 생성');
-      }
-
       // 주문 생성
       final orderRequest = OrderRequest(
         items: items
@@ -99,35 +89,12 @@ class PaymentService {
             .toList(),
       );
 
-      // 🔍 디버깅: 요청 내용 상세 로그
-      final requestBody = orderRequest.toJson();
-      _logger.info('📤 [ORDER API] ========== 주문 요청 시작 ==========');
-      _logger.info('📤 [ORDER API] 요청 URL: ${ApiEndpoints.createOrder}');
-      _logger.info('📤 [ORDER API] 게스트 모드: $isGuestMode');
-      _logger.info('📤 [ORDER API] 인증 필요: ${!isGuestMode}');
-      _logger.info('📤 [ORDER API] 전체 요청 Body: $requestBody');
-      _logger.info('📤 [ORDER API] 상품 개수: ${items.length}');
-
-      // 각 상품 상세 정보
-      for (int i = 0; i < items.length; i++) {
-        final item = items[i];
-        _logger.info(
-            '📤 [ORDER API] 상품[$i]: ID=${item.itemId}, 코드="${item.itemCode}", 이름="${item.itemName}", 수량=${item.quantity}, 가격=${item.itemPrice}, 카테고리="${item.itemCategory}"');
-      }
-
-      _logger.info('📤 [ORDER API] ========================================');
+      _logger.info('📤 [ORDER API] 게스트 모드: $isGuestMode, 상품 개수: ${items.length}');
 
       final response = await _apiClient.post<OrderStatusResponse>(
         ApiEndpoints.createOrder,
         orderRequest.toJson(),
-        (json) {
-          _logger.info('📥 [ORDER API] ========== 주문 응답 수신 ==========');
-          _logger.info('📥 [ORDER API] 응답 성공');
-          _logger.info('📥 [ORDER API] 응답 Body: ${json ?? "NULL/EMPTY"}');
-          _logger.info('📥 [ORDER API] 응답 타입: ${json.runtimeType}');
-          _logger.info('📥 [ORDER API] ======================================');
-          return OrderStatusResponse.fromJson(json as Map<String, dynamic>);
-        },
+        (json) => OrderStatusResponse.fromJson(json as Map<String, dynamic>),
         requiresAuth: !isGuestMode,
         includeKioskId: true,
         successStatusCodes: const [202],
@@ -137,18 +104,10 @@ class PaymentService {
           '✅ [ORDER API] 생성 완료 - orderId: ${response.orderId}, status: ${response.status}');
       return response;
     } catch (e) {
-      // 🔍 디버깅: 에러 상세 정보 로그
-      _logger.severe('❌ 주문 생성 실패: $e');
-      _logger.severe('❌ 에러 타입: ${e.runtimeType}');
+      _logger.severe('❌ 주문 생성 실패: ${e.runtimeType}');
       if (e is ApiException) {
-        _logger.severe(
-            '❌ [ApiException] 코드: ${e.code.code}, 메시지: ${e.message}, HTTP상태: ${e.code.statusCode}');
+        _logger.severe('❌ [ApiException] 코드: ${e.code.code}');
       }
-      if (e is PaymentException) {
-        _logger.severe(
-            '❌ [PaymentException] 코드: ${e.code}, 메시지: ${e.message}, 상태: ${e.status}');
-      }
-      _logger.severe('❌ 스택 트레이스: ${StackTrace.current}');
 
       if (e is ApiException) rethrow;
       if (e is PaymentException) rethrow;
