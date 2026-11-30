@@ -41,6 +41,14 @@ flutter pub get
 flutter run --dart-define=API_HOST=http://YOUR_SERVER_IP/api/v3
 ```
 
+## Android 키오스크 배포
+
+- GitHub Actions의 `Kiosk CI/CD`를 `main`에서 수동 실행하면 Shorebird Android 릴리즈를 생성하고 `kiosk-shorebird-release` 아티팩트에 APK를 올립니다. 최초 APK는 기기에 수동 설치합니다.
+- Actions Secrets: `SHOREBIRD_TOKEN`, `ANDROID_KEYSTORE_BASE64`, `ANDROID_STORE_PASSWORD`, `ANDROID_KEY_PASSWORD`, `ANDROID_KEY_ALIAS`. Actions Variable: `KIOSK_API_HOST`. 키스토어와 비밀번호는 저장소에 커밋하지 않습니다.
+- 최초 APK 설치를 확인한 뒤에만 Actions Variable `KIOSK_RELEASE_VERSION`을 설치 버전(예: `1.2.0+8`)으로 설정합니다. 이후 배포 대상 변경이 `main`에 들어오면 테스트 통과 후 해당 버전의 `stable`에 Dart 패치를 게시합니다. 앱은 시작할 때 패치를 받고 다음 실행에 적용합니다.
+- 네이티브 코드, 에셋, Flutter 버전 변경은 새 버전의 APK를 수동으로 배포해야 합니다. 설치 확인 후 `KIOSK_RELEASE_VERSION`을 새 버전으로 갱신합니다.
+- 로컬 릴리즈 빌드에는 `ANDROID_KEYSTORE_PATH`, `ANDROID_STORE_PASSWORD`, `ANDROID_KEY_PASSWORD`, `ANDROID_KEY_ALIAS` 환경 변수가 필요합니다.
+
 ## API 연동
 
 **Base URL**: `--dart-define=API_HOST` 로 주입
