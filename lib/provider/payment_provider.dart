@@ -11,6 +11,7 @@ import '../services/charge_service.dart';
 import '../ui/payments/widgets/payment_processing_dialog.dart';
 import '../ui/payments/widgets/payment_result_dialog.dart';
 import 'package:provider/provider.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'auth_provider.dart';
 import '../models/order_status_response.dart';
 import '../models/payment_response.dart';
@@ -22,6 +23,7 @@ class PaymentProvider extends ChangeNotifier {
   final ItemService _itemService;
   final ChargeService _chargeService;
   final Logger _logger = Logger('PaymentProvider');
+  static const _pendingOrderIdKey = 'pending_payment_order_id';
 
   bool _isLoading = false;
   String? _error;
@@ -114,6 +116,13 @@ class PaymentProvider extends ChangeNotifier {
     required BuildContext context,
   }) async {
     if (_isPaymentInProgress || !context.mounted) return;
+    final prefs = await SharedPreferences.getInstance();
+    if (_isPaymentInProgress || !context.mounted) return;
+    final pendingOrderId = prefs.getString(_pendingOrderIdKey);
+    if (pendingOrderId != null) {
+      await _showPendingOrder(context, prefs, pendingOrderId);
+      return;
+    }
     final totalStopwatch = Stopwatch()..start();
     final authProvider = Provider.of<AuthProvider>(context, listen: false);
     final flowId = ++_activePaymentFlowId;
@@ -186,6 +195,9 @@ class PaymentProvider extends ChangeNotifier {
         '⏱️ [PAYMENT] 주문 생성 완료 - ${orderCreationStopwatch.elapsedMilliseconds}ms, '
         'orderId: ${createdOrder.orderId}',
       );
+      if (createdOrder.orderId.isNotEmpty) {
+        await prefs.setString(_pendingOrderIdKey, createdOrder.orderId);
+      }
       if (!_isSameFlow(flowId)) {
         return;
       }
@@ -217,8 +229,9 @@ class PaymentProvider extends ChangeNotifier {
       if (!_isSameFlow(flowId) || _isCancellationInProgress) {
         return;
       }
+      await prefs.remove(_pendingOrderIdKey);
 
-      if (!context.mounted) {
+      if (!_isSameFlow(flowId) || _isCancellationInProgress || !context.mounted) {
         return;
       }
       await _handleOrderResult(
@@ -493,28 +506,146 @@ class PaymentProvider extends ChangeNotifier {
         if (!_isSameFlow(flowId) || !context.mounted ||
             (!afterCancellation && _isCancellationInProgress)) return null;
         _logger.warning('주문 상태 확인 실패 - orderId: $orderId (${e.runtimeType})');
-        final retry = await showDialog<bool>(
-          context: context,
-          barrierDismissible: false,
-          builder: (dialogContext) => PopScope(
-            canPop: false,
-            child: AlertDialog(
-              title: const Text('결제 결과 확인 필요'),
-              content: Text('주문 $orderId의 결제 결과를 확인하지 못했습니다. 새 결제를 진행하지 마세요.'),
-              actions: [
-                TextButton(
-                  onPressed: () => Navigator.of(dialogContext).pop(true),
-                  child: const Text('주문 상태 다시 확인'),
-                ),
-              ],
-            ),
-          ),
-        );
-        if (retry != true) return null;
+        if (!await _confirmOrderRetry(context, orderId)) return null;
         pollingOnly = true;
       }
     }
     return null;
+  }
+
+  Future<bool> _confirmOrderRetry(
+    BuildContext context,
+    String orderId, {
+    bool retryCancellation = false,
+  }) async {
+    final retry = await showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (dialogContext) => PopScope(
+        canPop: false,
+        child: AlertDialog(
+          title: const Text('결제 결과 확인 필요'),
+          content: Text(retryCancellation
+              ? '주문 $orderId의 취소 접수 여부를 확인하지 못했습니다. 새 결제를 진행하지 마세요.'
+              : '주문 $orderId의 결제 결과를 확인하지 못했습니다. 새 결제를 진행하지 마세요.'),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(dialogContext).pop(true),
+              child: Text(retryCancellation ? '취소 다시 확인' : '주문 상태 다시 확인'),
+            ),
+          ],
+        ),
+      ),
+    );
+    return retry == true;
+  }
+
+  Future<void> _showPendingOrder(
+    BuildContext context,
+    SharedPreferences prefs,
+    String orderId,
+  ) async {
+    final flowId = _activePaymentFlowId;
+    _isPaymentInProgress = true;
+    notifyListeners();
+    try {
+      final auth = context.read<AuthProvider>();
+      if (auth.isLoggedIn && !auth.isGuestMode &&
+          (prefs.getString('accessToken')?.isNotEmpty ?? false)) {
+        try {
+          final status = await _paymentService.getOrderStatus(
+            orderId,
+            isGuestMode: false,
+          );
+          if (status.orderId == orderId && status.isTerminal &&
+              _isSameFlow(flowId)) {
+            await prefs.remove(_pendingOrderIdKey);
+            if (context.mounted) {
+              final message = status.status == OrderStatus.completed
+                  ? '이전 주문 ($orderId)은 이미 결제되었습니다. 다시 결제하지 마세요.'
+                  : '이전 주문 $orderId의 최종 상태: ${status.status}';
+              ScaffoldMessenger.of(context).showSnackBar(
+                SnackBar(content: Text(message)),
+              );
+              if (status.status == OrderStatus.completed) auth.clearCart();
+            }
+            return;
+          }
+        } catch (e) {
+          _logger.warning('이전 주문 확인 실패 - orderId: $orderId (${e.runtimeType})');
+        }
+      }
+      if (!_isSameFlow(flowId) || !context.mounted) return;
+      await showDialog<void>(
+        context: context,
+        barrierDismissible: false,
+        builder: (dialogContext) => AlertDialog(
+          title: const Text('이전 주문 확인 필요'),
+          content: Text('주문 ID: $orderId\n결제가 잠겼습니다. 운영자에게 문의하세요.'),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(dialogContext).pop(),
+              child: const Text('닫기'),
+            ),
+          ],
+        ),
+      );
+    } finally {
+      if (_isSameFlow(flowId)) _resetPaymentFlowState();
+    }
+  }
+
+  Future<OrderStatusResponse?> _requestCancellation({
+    required BuildContext context,
+    required int flowId,
+    required String orderId,
+    required bool isGuestOrder,
+    required String? guestOrderToken,
+  }) async {
+    var retrying = false;
+    while (_isSameFlow(flowId) && context.mounted) {
+      if (retrying) {
+        try {
+          final status = await _paymentService.getOrderStatus(
+            orderId,
+            isGuestMode: isGuestOrder,
+            guestOrderToken: guestOrderToken,
+          );
+          if (status.isTerminal) return status;
+          if (status.status == OrderStatus.cancelRequested ||
+              status.status == OrderStatus.compensating) break;
+        } catch (e) {
+          _logger.warning('취소 전 상태 확인 실패 - orderId: $orderId (${e.runtimeType})');
+          if (!_isSameFlow(flowId) || !context.mounted) return null;
+          if (!await _confirmOrderRetry(context, orderId, retryCancellation: true)) {
+            return null;
+          }
+          continue;
+        }
+        if (!_isSameFlow(flowId) || !context.mounted) return null;
+      }
+
+      try {
+        await _paymentService.cancelOrder(
+          orderId: orderId,
+          isGuestMode: isGuestOrder,
+          guestOrderToken: guestOrderToken,
+        );
+        break;
+      } catch (e) {
+        _logger.warning('취소 요청 결과 확인 필요 - orderId: $orderId (${e.runtimeType})');
+        if (e is! ApiException ||
+            ![ApiErrorCode.connectionTimeout, ApiErrorCode.paymentTimeout,
+              ApiErrorCode.serverError].contains(e.code)) break;
+        if (!_isSameFlow(flowId) || !context.mounted) return null;
+        if (!await _confirmOrderRetry(context, orderId, retryCancellation: true)) {
+          return null;
+        }
+        retrying = true;
+      }
+    }
+    return _watchOrderUntilTerminal(orderId,
+        context: context, flowId: flowId, afterCancellation: true);
   }
 
   Future<OrderStatusResponse?> _subscribeToOrderStatus(
@@ -753,27 +884,21 @@ class PaymentProvider extends ChangeNotifier {
     _isCancellationInProgress = true;
     unawaited(_cancelOrderStatusSubscription());
 
-    try {
-      await _paymentService.cancelOrder(
-        orderId: orderId,
-        isGuestMode: isGuestOrder,
-        guestOrderToken: guestOrderToken,
-      );
-    } catch (e) {
-      _logger.warning('취소 요청 결과 확인 필요 - orderId: $orderId (${e.runtimeType})');
-    }
-
-    final finalStatus = await _watchOrderUntilTerminal(
-      orderId,
+    // A confirmed conflict is reconciled via status instead of resubmitting.
+    final finalStatus = await _requestCancellation(
       context: context,
       flowId: flowId,
-      afterCancellation: true,
+      orderId: orderId,
+      isGuestOrder: isGuestOrder,
+      guestOrderToken: guestOrderToken,
     );
     if (finalStatus == null) return;
 
     if (!_isSameFlow(flowId)) {
       return;
     }
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.remove(_pendingOrderIdKey);
 
     if (!context.mounted) {
       return;
