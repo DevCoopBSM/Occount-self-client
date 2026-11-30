@@ -3,10 +3,12 @@ import 'dart:convert';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
+import 'package:logging/logging.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:occount_self/api/api_client.dart';
 import 'package:occount_self/api/api_config.dart';
+import 'package:occount_self/exception/api_exception.dart';
 import 'package:occount_self/exception/payment_exception.dart';
 import 'package:occount_self/models/cart_item.dart';
 import 'package:occount_self/models/order_status_response.dart';
@@ -21,6 +23,82 @@ class _TestApiConfig extends ApiConfig {
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+
+  group('Credential logging', () {
+    final logs = <String>[];
+
+    setUp(() {
+      logs.clear();
+      final logger = Logger.root;
+      final previousLevel = logger.level;
+      logger.level = Level.ALL;
+      final subscription = logger.onRecord.listen((record) {
+        logs.add(record.message);
+      });
+      addTearDown(() async {
+        await subscription.cancel();
+        logger.level = previousLevel;
+      });
+    });
+
+    test('order creation does not log guest tokens or member JWTs', () async {
+      const guestToken = 'test-guest-token-not-for-logs';
+      const memberJwt = 'test-member-jwt-not-for-logs';
+      await _setPrefs(kioskId: 'KIOSK-001', accessToken: memberJwt);
+      final service = _buildService(MockClient((request) async {
+        final isGuest = request.headers['Authorization'] == null;
+        return http.Response(
+          jsonEncode({
+            'order_id': isGuest ? 'guest-order' : 'member-order',
+            'status': 'PROCESSING',
+            if (isGuest) 'guest_order_token': guestToken,
+          }),
+          202,
+        );
+      }));
+
+      final guestOrder = await service.createOrder(
+        items: _sampleItems(),
+        isGuestMode: true,
+      );
+      final memberOrder = await service.createOrder(items: _sampleItems());
+
+      expect(guestOrder.orderId, 'guest-order');
+      expect(memberOrder.orderId, 'member-order');
+      expect(logs.join('\n'), isNot(contains(guestToken)));
+      expect(logs.join('\n'), isNot(contains(memberJwt)));
+    });
+
+    test('login logs omit PIN, barcode, JWT and malformed response body',
+        () async {
+      const pin = '987654';
+      const barcode = 'test-login-barcode';
+      const jwt = 'test-login-jwt-not-for-logs';
+      const malformedBody = 'not-json-with-sensitive-content';
+      await _setPrefs();
+      var rejectLogin = false;
+      final client = ApiClient(
+        client: MockClient((_) async => rejectLogin
+            ? http.Response(malformedBody, 401)
+            : http.Response('', 201, headers: {'Authorization': 'Bearer $jwt'})),
+        apiConfig: _TestApiConfig(),
+        kioskConfigService: KioskConfigService(),
+      );
+      final payload = {'user_barcode': barcode, 'user_pin': pin};
+
+      expect(await client.postForHeader('/auth/kiosk/login', payload), jwt);
+      rejectLogin = true;
+      await expectLater(
+        client.postForHeader('/auth/kiosk/login', payload),
+        throwsA(isA<ApiException>()),
+      );
+
+      final output = logs.join('\n');
+      for (final secret in [pin, barcode, jwt, malformedBody]) {
+        expect(output, isNot(contains(secret)));
+      }
+    });
+  });
 
   group('PaymentService', () {
     setUp(() {

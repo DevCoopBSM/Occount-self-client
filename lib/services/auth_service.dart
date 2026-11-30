@@ -29,7 +29,7 @@ class AuthService {
         },
       );
     } catch (e) {
-      _logger.severe('❌ 로그인 토큰 요청 실패 (타입: ${e.runtimeType}): $e');
+      _logger.severe('❌ 로그인 토큰 요청 실패: ${e.runtimeType}');
       if (e is ApiException) {
         rethrow;
       }
@@ -51,7 +51,7 @@ class AuthService {
       await persistAccessToken(token);
       return token;
     } catch (e) {
-      _logger.severe('❌ 로그인(토큰 획득) 실패 (타입: ${e.runtimeType}): $e');
+      _logger.severe('❌ 로그인(토큰 획득) 실패: ${e.runtimeType}');
       if (e is ApiException) {
         rethrow;
       }
