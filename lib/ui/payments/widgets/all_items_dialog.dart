@@ -17,6 +17,7 @@ class AllItemsDialog extends StatefulWidget {
 
 class _AllItemsDialogState extends State<AllItemsDialog> {
   String _selectedCategory = '전체';
+  String _searchQuery = '';
 
   @override
   void initState() {
@@ -143,7 +144,7 @@ class _AllItemsDialogState extends State<AllItemsDialog> {
                     ...getUniqueCategories(paymentProvider.allItems)
                   ];
 
-                  final filteredItems = filterItemsByCategory(
+                  final matchingItems = _filterItems(
                     paymentProvider.allItems,
                     _selectedCategory,
                   );
@@ -174,11 +175,41 @@ class _AllItemsDialogState extends State<AllItemsDialog> {
                         ),
                       ),
                       const SizedBox(height: 10),
+                      TextField(
+                        style: DevCoopTextStyle.medium_20,
+                        decoration: const InputDecoration(
+                          labelText: '상품명 검색',
+                          prefixIcon: Icon(Icons.search),
+                          border: OutlineInputBorder(),
+                        ),
+                        textInputAction: TextInputAction.done,
+                        onChanged: (value) {
+                          final query = value.trim().toLowerCase();
+                          if (query != _searchQuery) {
+                            setState(() => _searchQuery = query);
+                          }
+                        },
+                      ),
+                      const SizedBox(height: 10),
                       Expanded(
                         child: ListView.builder(
-                          itemCount: filteredItems.length,
+                          key: ValueKey(_searchQuery),
+                          keyboardDismissBehavior:
+                              ScrollViewKeyboardDismissBehavior.onDrag,
+                          itemCount:
+                              matchingItems.isEmpty ? 1 : matchingItems.length,
                           itemBuilder: (context, index) {
-                            final item = filteredItems[index];
+                            if (matchingItems.isEmpty) {
+                              return const Padding(
+                                padding: EdgeInsets.symmetric(vertical: 16),
+                                child: Text(
+                                  '검색 결과가 없습니다.',
+                                  textAlign: TextAlign.center,
+                                  style: DevCoopTextStyle.medium_20,
+                                ),
+                              );
+                            }
+                            final item = matchingItems[index];
                             return Padding(
                               padding:
                                   const EdgeInsets.symmetric(vertical: 4),
@@ -263,11 +294,13 @@ class _AllItemsDialogState extends State<AllItemsDialog> {
       ..sort();
   }
 
-  List<ItemResponse> filterItemsByCategory(
-    List<ItemResponse> items,
-    String category,
-  ) {
-    if (category == '전체') return items;
-    return items.where((item) => item.itemCategory == category).toList();
+  List<ItemResponse> _filterItems(List<ItemResponse> items, String category) {
+    if (category == '전체' && _searchQuery.isEmpty) return items;
+    return items
+        .where((item) =>
+            (category == '전체' || item.itemCategory == category) &&
+            (_searchQuery.isEmpty ||
+                item.itemName.toLowerCase().contains(_searchQuery)))
+        .toList(growable: false);
   }
 }
