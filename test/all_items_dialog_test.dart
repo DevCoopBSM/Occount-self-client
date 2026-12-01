@@ -91,6 +91,28 @@ void main() {
     expect(find.text('Apple Juice'), findsNothing);
   });
 
+  testWidgets('touch input preserves a trailing space added in the field', (tester) async {
+    await _openCatalog(tester, [
+      _item(1, '초코 우유', '음료'),
+      _item(2, '초코우유 과자', '과자'),
+    ]);
+    final search = find.widgetWithText(TextField, '상품명 검색');
+    await tester.tap(search);
+    await tester.pumpAndSettle();
+    for (final key in ['ㅊ', 'ㅗ', 'ㅋ', 'ㅗ']) {
+      await tester.tap(find.text(key));
+      await tester.pump();
+    }
+    await tester.enterText(search, '초코 ');
+    await tester.pump();
+    for (final key in ['ㅇ', 'ㅜ']) {
+      await tester.tap(find.text(key));
+      await tester.pump();
+    }
+    expect(find.text('초코 우유'), findsOneWidget);
+    expect(find.text('초코우유 과자'), findsNothing);
+  });
+
   testWidgets(
     'large catalog remains scrollable while touch keyboard is open',
     (tester) async {

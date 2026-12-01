@@ -30,7 +30,11 @@ class _AllItemsDialogState extends State<AllItemsDialog> {
 
   void _updateSearch(String value) {
     final query = value.trim().toLowerCase();
-    if (query != _searchQuery) setState(() => _searchQuery = query);
+    if (query != _searchQuery || _showTouchKeyboard) {
+      setState(() {
+        if (query != _searchQuery) _searchQuery = query;
+      });
+    }
   }
 
   void _closeTouchKeyboard() {
