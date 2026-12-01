@@ -20,7 +20,7 @@ class _AllItemsDialogState extends State<AllItemsDialog> {
   String _selectedCategory = '전체';
   String _searchQuery = '';
   final _searchController = TextEditingController();
-  bool _showTouchKeyboard = false;
+  bool _keyboardOpen = false;
 
   @override
   void dispose() {
@@ -30,16 +30,61 @@ class _AllItemsDialogState extends State<AllItemsDialog> {
 
   void _updateSearch(String value) {
     final query = value.trim().toLowerCase();
-    if (query != _searchQuery || _showTouchKeyboard) {
-      setState(() {
-        if (query != _searchQuery) _searchQuery = query;
-      });
-    }
+    if (query != _searchQuery) setState(() => _searchQuery = query);
   }
 
-  void _closeTouchKeyboard() {
+  Future<void> _openTouchKeyboard() async {
+    if (_keyboardOpen) return;
+    _keyboardOpen = true;
     FocusScope.of(context).unfocus();
-    setState(() => _showTouchKeyboard = false);
+    try {
+      await showDialog<void>(
+        context: context,
+        barrierColor: Colors.grey.shade600,
+        builder: (dialogContext) => Dialog(
+          backgroundColor: const Color(0xFFF5F5F5),
+          surfaceTintColor: Colors.transparent,
+          alignment: Alignment.topCenter,
+          insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 940),
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.all(24),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  TextField(
+                    autofocus: true,
+                    controller: _searchController,
+                    keyboardType: TextInputType.none,
+                    textInputAction: TextInputAction.done,
+                    style: DevCoopTextStyle.medium_20,
+                    decoration: const InputDecoration(
+                      labelText: '상품명 입력',
+                      border: OutlineInputBorder(),
+                    ),
+                    onSubmitted: (_) => Navigator.of(dialogContext).pop(),
+                  ),
+                  const SizedBox(height: 16),
+                  ValueListenableBuilder<TextEditingValue>(
+                    valueListenable: _searchController,
+                    builder: (_, value, __) => CatalogTouchKeyboard(
+                      text: value.text,
+                      onChanged: _applyTouchInput,
+                      onDone: () => Navigator.of(dialogContext).pop(),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+    } finally {
+      _keyboardOpen = false;
+      if (mounted) _updateSearch(_searchController.text);
+    }
   }
 
   void _applyTouchInput(String value) {
@@ -47,7 +92,6 @@ class _AllItemsDialogState extends State<AllItemsDialog> {
       text: value,
       selection: TextSelection.collapsed(offset: value.length),
     );
-    _updateSearch(value);
   }
 
   @override
@@ -208,42 +252,21 @@ class _AllItemsDialogState extends State<AllItemsDialog> {
                       const SizedBox(height: 10),
                       TextField(
                         controller: _searchController,
-                        keyboardType: TextInputType.none,
-                        onTap: () => setState(() => _showTouchKeyboard = true),
+                        readOnly: true,
+                        showCursor: false,
+                        enableInteractiveSelection: false,
+                        onTap: _openTouchKeyboard,
                         style: DevCoopTextStyle.medium_20,
-                        decoration: InputDecoration(
+                        decoration: const InputDecoration(
                           labelText: '상품명 검색',
-                          prefixIcon: const Icon(Icons.search),
-                          suffixIcon: IconButton(
-                            tooltip: _showTouchKeyboard ? '자판 닫기' : '터치 자판',
-                            icon: Icon(_showTouchKeyboard
-                                ? Icons.keyboard_hide
-                                : Icons.keyboard_outlined),
-                            onPressed: _showTouchKeyboard
-                                ? _closeTouchKeyboard
-                                : () => setState(() => _showTouchKeyboard = true),
-                          ),
-                          border: const OutlineInputBorder(),
+                          prefixIcon: Icon(Icons.search),
+                          border: OutlineInputBorder(),
                         ),
-                        textInputAction: TextInputAction.done,
-                        onChanged: _updateSearch,
                       ),
                       const SizedBox(height: 10),
-                      if (_showTouchKeyboard)
-                        Flexible(
-                          flex: 3,
-                          child: SingleChildScrollView(
-                            child: CatalogTouchKeyboard(
-                              text: _searchController.text,
-                              onChanged: _applyTouchInput,
-                            ),
-                          ),
-                        ),
                       Expanded(
                         child: ListView.builder(
                           key: ValueKey(_searchQuery),
-                          keyboardDismissBehavior:
-                              ScrollViewKeyboardDismissBehavior.onDrag,
                           itemCount:
                               matchingItems.isEmpty ? 1 : matchingItems.length,
                           itemBuilder: (context, index) {
@@ -310,7 +333,6 @@ class _AllItemsDialogState extends State<AllItemsDialog> {
                                   ),
                                 ),
                                 onTap: () {
-                                  if (_showTouchKeyboard) _closeTouchKeyboard();
                                   _addItemToCart(context, item);
                                 },
                               ),
