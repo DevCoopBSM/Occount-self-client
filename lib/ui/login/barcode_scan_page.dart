@@ -173,6 +173,19 @@ class _BarcodeScanPageState extends State<BarcodeScanPage>
                 bottom: 20,
                 child: MemberModeToggle(),
               ),
+              const Positioned(
+                right: 20,
+                bottom: 20,
+                child: SafeArea(
+                  top: false,
+                  left: false,
+                  child: Text(
+                    'v${String.fromEnvironment('APP_VERSION', defaultValue: 'dev')}'
+                    ' · ${String.fromEnvironment('APP_REVISION', defaultValue: 'local')}',
+                    style: TextStyle(fontSize: 14, color: Colors.black54),
+                  ),
+                ),
+              ),
             ],
           ),
         ),

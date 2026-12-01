@@ -47,6 +47,7 @@ flutter run --dart-define=API_HOST=http://YOUR_SERVER_IP/api/v3
 - Actions Secrets: `SHOREBIRD_TOKEN`, `ANDROID_KEYSTORE_BASE64`, `ANDROID_STORE_PASSWORD`, `ANDROID_KEY_PASSWORD`, `ANDROID_KEY_ALIAS`. Actions Variable: `KIOSK_API_HOST`. 키스토어와 비밀번호는 저장소에 커밋하지 않습니다.
 - 최초 APK 설치를 확인한 뒤에만 Actions Variable `KIOSK_RELEASE_VERSION`을 설치 버전(예: `1.2.0+8`)으로 설정합니다. 이후 배포 대상 변경이 `main`에 들어오면 테스트 통과 후 해당 버전의 `stable`에 Dart 패치를 게시합니다. 앱은 시작할 때 패치를 받고 다음 실행에 적용합니다.
 - 네이티브 코드, 에셋, Flutter 버전 변경은 새 버전의 APK를 수동으로 배포해야 합니다. 설치 확인 후 `KIOSK_RELEASE_VERSION`을 새 버전으로 갱신합니다.
+- 학생증 입력 화면 우측 하단에는 앱 버전과 빌드 커밋이 표시됩니다(예: `v1.2.0+9 · abc1234`). Shorebird 패치는 앱 버전을 유지하므로 적용 여부는 뒤쪽 커밋을 비교하세요. 로컬 빌드에는 `--dart-define=APP_VERSION=...` 및 `--dart-define=APP_REVISION=...`을 전달할 수 있습니다.
 - 로컬 릴리즈 빌드에는 `ANDROID_KEYSTORE_PATH`, `ANDROID_STORE_PASSWORD`, `ANDROID_KEY_PASSWORD`, `ANDROID_KEY_ALIAS` 환경 변수가 필요합니다.
 
 ## API 연동
