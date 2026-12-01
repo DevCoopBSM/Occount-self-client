@@ -26,10 +26,7 @@ void main() {
       _item(2, '초코 쿠키', '과자'),
       _item(3, 'Apple Juice', '음료'),
     ]);
-    final search = find.widgetWithText(TextField, '상품명 검색');
-
-    await tester.enterText(search, ' 초코 ');
-    await tester.pumpAndSettle();
+    await _submitSearch(tester, ' 초코 ');
     expect(find.text('초코 우유'), findsOneWidget);
     expect(find.text('초코 쿠키'), findsOneWidget);
     expect(find.text('Apple Juice'), findsNothing);
@@ -39,21 +36,18 @@ void main() {
     expect(find.text('초코 우유'), findsOneWidget);
     expect(find.text('초코 쿠키'), findsNothing);
 
-    await tester.enterText(search, '<b>초코</b>');
-    await tester.pumpAndSettle();
+    await _submitSearch(tester, '<b>초코</b>');
     expect(find.text('검색 결과가 없습니다.'), findsOneWidget);
     expect(cart.cartItems, isEmpty);
 
-    await tester.enterText(search, ' APPLE ');
-    await tester.pumpAndSettle();
+    await _submitSearch(tester, ' APPLE ');
     await tester.tap(find.text('Apple Juice'));
     expect(cart.cartItems.single.itemId, 3);
     expect(cart.cartItems.single.quantity, 1);
     await tester.pump(const Duration(seconds: 2));
     await tester.pumpAndSettle();
 
-    await tester.enterText(search, '   ');
-    await tester.pumpAndSettle();
+    await _submitSearch(tester, '   ');
     expect(find.text('초코 우유'), findsOneWidget);
     expect(find.text('Apple Juice'), findsOneWidget);
     expect(find.text('초코 쿠키'), findsNothing);
@@ -73,18 +67,16 @@ void main() {
     await tester.tap(find.widgetWithText(TextField, '상품명 검색'));
     await tester.pumpAndSettle();
     final key = find.widgetWithText(OutlinedButton, 'ㅊ');
-    expect(tester.getSize(key).width, greaterThanOrEqualTo(48));
-    expect(tester.getSize(key).height, greaterThanOrEqualTo(48));
-    await tester.tap(find.widgetWithText(TextButton, '접기'));
-    await tester.pumpAndSettle();
-    expect(key, findsNothing);
-    await tester.tap(find.widgetWithText(TextButton, '자판'));
-    await tester.pumpAndSettle();
-    expect(key.hitTestable(), findsOneWidget);
+    expect(tester.getSize(key).width, greaterThanOrEqualTo(60));
+    expect(tester.getSize(key).height, greaterThanOrEqualTo(60));
+    expect(find.text('Apple Juice').hitTestable(), findsNothing);
     for (final key in ['ㅊ', 'ㅗ', 'ㅋ', 'ㅗ', '1', '지우기']) {
       await tester.tap(find.text(key));
       await tester.pump();
     }
+    await tester.pumpAndSettle();
+    expect(find.text('초코 우유').hitTestable(), findsNothing);
+    await tester.tap(find.widgetWithText(FilledButton, '엔터'));
     await tester.pumpAndSettle();
     expect(find.text('초코 우유'), findsOneWidget);
     expect(find.text('Apple Juice'), findsNothing);
@@ -109,18 +101,21 @@ void main() {
       await tester.tap(find.text(key));
       await tester.pump();
     }
-    await tester.enterText(search, '초코 ');
+    await tester.enterText(find.widgetWithText(TextField, '상품명 입력'), '초코 ');
     await tester.pump();
     for (final key in ['ㅇ', 'ㅜ']) {
       await tester.tap(find.text(key));
       await tester.pump();
     }
+    await tester.tapAt(const Offset(10, 700));
+    await tester.pumpAndSettle();
+    expect(find.text('엔터'), findsNothing);
     expect(find.text('초코 우유'), findsOneWidget);
     expect(find.text('초코우유 과자'), findsNothing);
   });
 
   testWidgets(
-    'large catalog remains scrollable while touch keyboard is open',
+    'large catalog remains scrollable after closing the touch keyboard',
     (tester) async {
       await _openCatalog(
         tester,
@@ -135,22 +130,38 @@ void main() {
 
       // The offscreen item should not be built until it matches the query.
       expect(find.text('한정 상품'), findsNothing);
-      await tester.enterText(search, '한정');
+      final keyboardField = find.widgetWithText(TextField, '상품명 입력');
+      await tester.enterText(keyboardField, '한정');
+      await tester.tap(find.widgetWithText(FilledButton, '엔터'));
       await tester.pumpAndSettle();
       expect(find.text('한정 상품').hitTestable(), findsOneWidget);
 
-      await tester.enterText(search, '과자');
+      await tester.tap(search);
+      await tester.pumpAndSettle();
+      await tester.enterText(keyboardField, '과자');
+      await tester.tap(find.widgetWithText(FilledButton, '엔터'));
       await tester.pumpAndSettle();
       final list = find.byWidgetPredicate(
         (widget) =>
             widget is ListView && widget.scrollDirection == Axis.vertical,
       );
-      await tester.drag(list, const Offset(0, -100));
+      final scroll = tester.state<ScrollableState>(
+        find.descendant(of: list, matching: find.byType(Scrollable)),
+      );
+      await tester.drag(list, const Offset(0, -150));
       await tester.pumpAndSettle();
-      expect(find.text('ㅊ'), findsOneWidget);
-      expect(tester.takeException(), isNull);
+      expect(find.text('ㅊ'), findsNothing);
+      expect(scroll.position.pixels, greaterThan(0));
     },
   );
+}
+
+Future<void> _submitSearch(WidgetTester tester, String query) async {
+  await tester.tap(find.widgetWithText(TextField, '상품명 검색'));
+  await tester.pumpAndSettle();
+  await tester.enterText(find.widgetWithText(TextField, '상품명 입력'), query);
+  await tester.tap(find.widgetWithText(FilledButton, '엔터'));
+  await tester.pumpAndSettle();
 }
 
 Map<String, Object> _item(int id, String name, String category) => {

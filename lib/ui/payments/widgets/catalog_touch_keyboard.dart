@@ -1,11 +1,18 @@
 import 'package:flutter/material.dart';
 
+import '../../_constant/theme/devcoop_text_style.dart';
+
 class CatalogTouchKeyboard extends StatefulWidget {
-  const CatalogTouchKeyboard(
-      {super.key, required this.text, required this.onChanged});
+  const CatalogTouchKeyboard({
+    super.key,
+    required this.text,
+    required this.onChanged,
+    required this.onDone,
+  });
 
   final String text;
   final ValueChanged<String> onChanged;
+  final VoidCallback onDone;
 
   @override
   State<CatalogTouchKeyboard> createState() => _CatalogTouchKeyboardState();
@@ -52,23 +59,27 @@ class _CatalogTouchKeyboardState extends State<CatalogTouchKeyboard> {
         ? (_shift ? _shifted : _korean)
         : (_shift ? _english.map((row) => row.toUpperCase()) : _english);
     final keyStyle = OutlinedButton.styleFrom(
-      minimumSize: const Size(48, 48),
+      minimumSize: const Size(48, 60),
+      backgroundColor: Colors.white,
+      foregroundColor: Colors.black87,
+      textStyle: DevCoopTextStyle.medium_20,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
       padding: const EdgeInsets.symmetric(horizontal: 8),
     );
     return Center(
       child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 660),
+        constraints: const BoxConstraints(maxWidth: 880),
         child: Column(
           children: [
             for (final row in ['1234567890', ...rows])
               Wrap(
                 alignment: WrapAlignment.center,
-                spacing: 4,
-                runSpacing: 4,
+                spacing: 8,
+                runSpacing: 8,
                 children: [
                   for (final key in row.split(''))
                     SizedBox(
-                      width: 48,
+                      width: 72,
                       child: OutlinedButton(
                         style: keyStyle,
                         onPressed: () => _edit(() {
@@ -80,7 +91,10 @@ class _CatalogTouchKeyboardState extends State<CatalogTouchKeyboard> {
                     ),
                 ],
               ),
+            const SizedBox(height: 12),
             Wrap(
+              alignment: WrapAlignment.center,
+              runSpacing: 8,
               spacing: 8,
               children: [
                 OutlinedButton(
@@ -113,6 +127,18 @@ class _CatalogTouchKeyboardState extends State<CatalogTouchKeyboard> {
                     _keys.clear();
                   }),
                   child: const Text('전체 지우기'),
+                ),
+                FilledButton(
+                  style: FilledButton.styleFrom(
+                    minimumSize: const Size(112, 60),
+                    backgroundColor: const Color(0xFFFFC20C),
+                    foregroundColor: Colors.black87,
+                    textStyle: DevCoopTextStyle.medium_20.copyWith(
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                  onPressed: widget.onDone,
+                  child: const Text('엔터'),
                 ),
               ],
             ),
