@@ -64,8 +64,57 @@ void main() {
     expect(barcodeField.focusNode.hasFocus, isTrue);
   });
 
+  testWidgets('touch keyboard composes Hangul and searches without an IME', (tester) async {
+    final cart = await _openCatalog(tester, [
+      _item(1, '초코 우유', '음료'),
+      _item(2, 'Apple Juice', '음료'),
+    ]);
+    expect(find.text('ㅊ'), findsNothing);
+    await tester.tap(find.widgetWithText(TextField, '상품명 검색'));
+    await tester.pumpAndSettle();
+    final key = find.widgetWithText(OutlinedButton, 'ㅊ');
+    expect(tester.getSize(key).width, greaterThanOrEqualTo(48));
+    expect(tester.getSize(key).height, greaterThanOrEqualTo(48));
+    for (final key in ['ㅊ', 'ㅗ', 'ㅋ', 'ㅗ', '1', '지우기']) {
+      await tester.tap(find.text(key));
+      await tester.pump();
+    }
+    await tester.pumpAndSettle();
+    expect(find.text('초코 우유'), findsOneWidget);
+    expect(find.text('Apple Juice'), findsNothing);
+
+    await tester.tap(find.text('초코 우유').hitTestable());
+    expect(cart.cartItems.single.itemId, 1);
+    await tester.pump(const Duration(seconds: 2));
+    await tester.pumpAndSettle();
+    expect(find.text('ㅊ'), findsNothing);
+    expect(find.text('Apple Juice'), findsNothing);
+  });
+
+  testWidgets('touch input preserves a trailing space added in the field', (tester) async {
+    await _openCatalog(tester, [
+      _item(1, '초코 우유', '음료'),
+      _item(2, '초코우유 과자', '과자'),
+    ]);
+    final search = find.widgetWithText(TextField, '상품명 검색');
+    await tester.tap(search);
+    await tester.pumpAndSettle();
+    for (final key in ['ㅊ', 'ㅗ', 'ㅋ', 'ㅗ']) {
+      await tester.tap(find.text(key));
+      await tester.pump();
+    }
+    await tester.enterText(search, '초코 ');
+    await tester.pump();
+    for (final key in ['ㅇ', 'ㅜ']) {
+      await tester.tap(find.text(key));
+      await tester.pump();
+    }
+    expect(find.text('초코 우유'), findsOneWidget);
+    expect(find.text('초코우유 과자'), findsNothing);
+  });
+
   testWidgets(
-    'large catalog remains scrollable with simulated keyboard inset',
+    'large catalog remains scrollable while touch keyboard is open',
     (tester) async {
       await _openCatalog(
         tester,
@@ -75,8 +124,6 @@ void main() {
         }),
       );
       final search = find.widgetWithText(TextField, '상품명 검색');
-      tester.view.viewInsets = const FakeViewPadding(bottom: 220);
-      addTearDown(tester.view.resetViewInsets);
       await tester.tap(search);
       await tester.pumpAndSettle();
 
@@ -94,10 +141,7 @@ void main() {
       );
       await tester.drag(list, const Offset(0, -100));
       await tester.pumpAndSettle();
-      final editable = tester.widget<EditableText>(
-        find.descendant(of: search, matching: find.byType(EditableText)),
-      );
-      expect(editable.focusNode.hasFocus, isFalse);
+      expect(find.text('ㅊ'), findsOneWidget);
       expect(tester.takeException(), isNull);
     },
   );
