@@ -1,0 +1,103 @@
+name: Kiosk CI/CD
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+    paths:
+      - 'lib/**'
+      - 'test/**'
+      - 'assets/**'
+      - 'android/**'
+      - 'pubspec.yaml'
+      - 'pubspec.lock'
+      - 'shorebird.yaml'
+      - '.github/workflows/kiosk-deploy.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  FLUTTER_VERSION: '3.41.9'
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+      - run: flutter test
+
+  deploy:
+    needs: test
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      (github.event_name == 'workflow_dispatch' ||
+       (github.event_name == 'push' && vars.KIOSK_RELEASE_VERSION != ''))
+    runs-on: ubuntu-latest
+    concurrency:
+      group: kiosk-production
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools platforms;android-34 build-tools;34.0.0'
+      - uses: shorebirdtech/setup-shorebird@v1
+        with:
+          cache: true
+      - name: Release or patch Android
+        shell: bash
+        env:
+          SHOREBIRD_TOKEN: ${{ secrets.SHOREBIRD_TOKEN }}
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_STORE_PASSWORD: ${{ secrets.ANDROID_STORE_PASSWORD }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          API_HOST: ${{ vars.KIOSK_API_HOST }}
+          RELEASE_VERSION: ${{ vars.KIOSK_RELEASE_VERSION }}
+        run: |
+          : "${SHOREBIRD_TOKEN:?Set the SHOREBIRD_TOKEN secret}"
+          : "${ANDROID_KEYSTORE_BASE64:?Set the ANDROID_KEYSTORE_BASE64 secret}"
+          : "${ANDROID_STORE_PASSWORD:?Set the ANDROID_STORE_PASSWORD secret}"
+          : "${ANDROID_KEY_PASSWORD:?Set the ANDROID_KEY_PASSWORD secret}"
+          : "${ANDROID_KEY_ALIAS:?Set the ANDROID_KEY_ALIAS secret}"
+          : "${API_HOST:?Set the KIOSK_API_HOST variable}"
+          test -f shorebird.yaml
+
+          umask 077
+          ANDROID_KEYSTORE_PATH="$(mktemp "$RUNNER_TEMP/kiosk-release.XXXXXX")"
+          export ANDROID_KEYSTORE_PATH
+          trap 'rm -f -- "$ANDROID_KEYSTORE_PATH"' EXIT
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$ANDROID_KEYSTORE_PATH"
+          unset ANDROID_KEYSTORE_BASE64
+
+          if [[ "$GITHUB_EVENT_NAME" == 'workflow_dispatch' ]]; then
+            shorebird release android --flutter-version="$FLUTTER_VERSION" --artifact=apk \
+              --dart-define="API_HOST=$API_HOST"
+          else
+            version="$(ruby -ryaml -e 'puts YAML.load_file("pubspec.yaml").fetch("version")')"
+            if [[ "$version" != "$RELEASE_VERSION" ]]; then
+              echo 'App version differs from the installed Shorebird release; publish and install the new APK first.' >&2
+              exit 1
+            fi
+            shorebird patch android --release-version="$RELEASE_VERSION" --track=stable \
+              --dart-define="API_HOST=$API_HOST"
+          fi
+      - name: Upload release APK
+        if: github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@v4
+        with:
+          name: kiosk-shorebird-release
+          path: build/app/outputs/flutter-apk/app-release.apk
+          if-no-files-found: error
