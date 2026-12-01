@@ -82,20 +82,17 @@ jobs:
           printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$ANDROID_KEYSTORE_PATH"
           unset ANDROID_KEYSTORE_BASE64
 
-          version="$(ruby -ryaml -e 'puts YAML.load_file("pubspec.yaml").fetch("version")')"
-          build_defines=("--dart-define=API_HOST=$API_HOST"
-            "--dart-define=APP_VERSION=$version"
-            "--dart-define=APP_REVISION=${GITHUB_SHA:0:7}")
           if [[ "$GITHUB_EVENT_NAME" == 'workflow_dispatch' ]]; then
             shorebird release android --flutter-version="$FLUTTER_VERSION" --artifact=apk \
-              "${build_defines[@]}"
+              --dart-define="API_HOST=$API_HOST"
           else
+            version="$(ruby -ryaml -e 'puts YAML.load_file("pubspec.yaml").fetch("version")')"
             if [[ "$version" != "$RELEASE_VERSION" ]]; then
               echo 'App version differs from the installed Shorebird release; publish and install the new APK first.' >&2
               exit 1
             fi
             shorebird patch android --release-version="$RELEASE_VERSION" --track=stable \
-              "${build_defines[@]}"
+              --dart-define="API_HOST=$API_HOST"
           fi
       - name: Upload release APK
         if: github.event_name == 'workflow_dispatch'

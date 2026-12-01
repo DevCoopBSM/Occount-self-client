@@ -180,8 +180,7 @@ class _BarcodeScanPageState extends State<BarcodeScanPage>
                   top: false,
                   left: false,
                   child: Text(
-                    'v${String.fromEnvironment('APP_VERSION', defaultValue: 'dev')}'
-                    ' · ${String.fromEnvironment('APP_REVISION', defaultValue: 'local')}',
+                    '1.2.0+8 f2',
                     style: TextStyle(fontSize: 14, color: Colors.black54),
                   ),
                 ),
