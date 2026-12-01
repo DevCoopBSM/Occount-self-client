@@ -214,11 +214,8 @@ class _AllItemsDialogState extends State<AllItemsDialog> {
                         decoration: InputDecoration(
                           labelText: '상품명 검색',
                           prefixIcon: const Icon(Icons.search),
-                          suffixIcon: IconButton(
-                            tooltip: _showTouchKeyboard ? '자판 닫기' : '터치 자판',
-                            icon: Icon(_showTouchKeyboard
-                                ? Icons.keyboard_hide
-                                : Icons.keyboard_outlined),
+                          suffixIcon: TextButton(
+                            child: Text(_showTouchKeyboard ? '접기' : '자판'),
                             onPressed: _showTouchKeyboard
                                 ? _closeTouchKeyboard
                                 : () => setState(() => _showTouchKeyboard = true),

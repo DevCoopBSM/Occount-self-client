@@ -75,6 +75,12 @@ void main() {
     final key = find.widgetWithText(OutlinedButton, 'ㅊ');
     expect(tester.getSize(key).width, greaterThanOrEqualTo(48));
     expect(tester.getSize(key).height, greaterThanOrEqualTo(48));
+    await tester.tap(find.widgetWithText(TextButton, '접기'));
+    await tester.pumpAndSettle();
+    expect(key, findsNothing);
+    await tester.tap(find.widgetWithText(TextButton, '자판'));
+    await tester.pumpAndSettle();
+    expect(key.hitTestable(), findsOneWidget);
     for (final key in ['ㅊ', 'ㅗ', 'ㅋ', 'ㅗ', '1', '지우기']) {
       await tester.tap(find.text(key));
       await tester.pump();
