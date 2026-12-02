@@ -628,9 +628,9 @@ class PaymentProvider extends ChangeNotifier {
       isGuestMode: true,
       guestOrderToken: token,
     );
-    if (status.orderId != orderId || !_canClearGuestOrder(status)) return null;
+    if (status.orderId != orderId) return null;
     await _clearPendingOrder(prefs, orderId, status, isGuest: true);
-    return prefs.getString(_pendingOrderIdKey) == null ? status : null;
+    return status;
   }
 
   Future<void> recoverGuestOrderOnStartup(
@@ -648,7 +648,8 @@ class PaymentProvider extends ChangeNotifier {
       final token = await _readGuestToken(orderId);
       if (token == null || !_isSameFlow(flowId)) return;
       final result = await _recoverGuestOrder(prefs, orderId, token);
-      if (result != null && _isSameFlow(flowId)) {
+      if (result != null && prefs.getString(_pendingOrderIdKey) == null &&
+          _isSameFlow(flowId)) {
         messenger()?.showSnackBar(
           SnackBar(content: Text(_recoveryMessage(result))),
         );
@@ -707,11 +708,13 @@ class PaymentProvider extends ChangeNotifier {
           _logger.warning('이전 주문 확인 실패 - orderId: $orderId (${e.runtimeType})');
         }
       }
+      OrderStatusResponse? lastConfirmedStatus;
       while (_isSameFlow(flowId) && context.mounted) {
         if (guestToken != null) {
           try {
             final status = await _recoverGuestOrder(prefs, orderId, guestToken);
-            if (status != null) {
+            if (status != null) lastConfirmedStatus = status;
+            if (status != null && prefs.getString(_pendingOrderIdKey) == null) {
               if (context.mounted && _isSameFlow(flowId)) {
                 if (status.status == OrderStatus.completed) auth.clearCart();
                 ScaffoldMessenger.of(context).showSnackBar(
@@ -725,14 +728,17 @@ class PaymentProvider extends ChangeNotifier {
           }
         }
         if (!_isSameFlow(flowId) || !context.mounted) return;
+        final status = lastConfirmedStatus?.status;
         final retry = await showDialog<bool>(
           context: context,
           barrierDismissible: false,
           builder: (dialogContext) => AlertDialog(
             title: const Text('이전 주문 확인 필요'),
-            content: Text(guestToken != null
-                ? '주문 ID: $orderId\n이전 결제 결과를 아직 확인하지 못했습니다.'
-                : '주문 ID: $orderId\n결제가 잠겼습니다. 운영자에게 문의하세요.'),
+            content: Text(
+              '주문 ID: $orderId\n'
+              '${status == null ? '' : '마지막 확인 상태: $status\n'}'
+              '결제가 잠겼습니다. 운영자에게 문의하세요.',
+            ),
             actions: [
               if (guestToken != null)
                 TextButton(

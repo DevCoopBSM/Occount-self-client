@@ -65,11 +65,14 @@ void main() {
     restarted.dispose();
   });
 
-  for (final offline in [false, true]) {
+  for (final scenario in [
+    'wrong order', 'offline', 'TIMED_OUT', 'COMPENSATION_FAILED',
+  ]) {
+    final offline = scenario == 'offline';
+    final wrongOrder = scenario == 'wrong order';
+    final blocked = !offline && !wrongOrder;
     testWidgets(
-      offline
-          ? 'offline guest restart retries with a read-only status check'
-          : 'guest restart ignores a completed result for a different order',
+      'guest restart handles $scenario without creating another order',
       (tester) async {
         const prefsKey = 'pending_payment_order_id';
         const secureKey = 'pending_guest_payment';
@@ -87,8 +90,9 @@ void main() {
           client: MockClient((request) async {
             requests.add(request);
             if (offline && !backOnline) throw http.ClientException('offline');
-            final id = offline ? 42 : 99;
-            return http.Response('{"order_id":$id,"status":"COMPLETED"}', 200);
+            final id = wrongOrder ? 99 : 42;
+            final status = blocked && !backOnline ? scenario : 'COMPLETED';
+            return http.Response('{"order_id":$id,"status":"$status"}', 200);
           }),
           apiConfig: _TestApiConfig(),
           kioskConfigService: config,
@@ -120,10 +124,13 @@ void main() {
         final attempt = payment.processPayment(context: pageContext);
         await tester.pumpAndSettle();
         expect(find.textContaining('주문 ID: 42'), findsOneWidget);
+        expect(find.textContaining('마지막 확인 상태:'),
+            blocked ? findsOneWidget : findsNothing);
+        if (blocked) expect(find.textContaining(scenario), findsOneWidget);
         expect(requests, hasLength(2));
         expect(prefs.getString(prefsKey), '42');
         expect(await storage.read(key: secureKey), record);
-        if (offline) {
+        if (!wrongOrder) {
           backOnline = true;
           await tester.tap(find.text('주문 상태 다시 확인'));
         } else {
@@ -131,16 +138,17 @@ void main() {
         }
         await tester.pumpAndSettle();
         await attempt;
-        expect(requests, hasLength(offline ? 3 : 2));
+        expect(requests, hasLength(wrongOrder ? 2 : 3));
         for (final request in requests) {
           expect(request.method, 'GET');
           expect(request.url.path, '/orders/42');
           expect(request.headers['X-Order-Token'], 'guest-secret');
         }
         expect(find.textContaining('이미 결제되었습니다'),
-            offline ? findsOneWidget : findsNothing);
-        expect(prefs.getString(prefsKey), offline ? isNull : '42');
-        expect(await storage.read(key: secureKey), offline ? isNull : record);
+            wrongOrder ? findsNothing : findsOneWidget);
+        expect(prefs.getString(prefsKey), wrongOrder ? '42' : isNull);
+        expect(await storage.read(key: secureKey), wrongOrder ? record : isNull);
+        expect(prefs.getString('kiosk_id'), '1');
         await tester.pumpWidget(const SizedBox.shrink());
         payment.dispose();
         auth.dispose();
