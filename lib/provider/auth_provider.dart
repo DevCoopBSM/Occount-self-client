@@ -36,6 +36,7 @@ class AuthProvider with ChangeNotifier {
   bool _isLoggedIn = false;
   bool _isGuestMode = false;
   bool _isGuestCheckoutOnlyEnabled = false;
+  bool _memberOnly = true;
   final List<CartItem> _cartItems = [];
 
   final UserInfo _emptyUserInfo = UserInfo(
@@ -77,7 +78,8 @@ class AuthProvider with ChangeNotifier {
   UserInfo get userInfo => _userInfo;
   bool get isLoggedIn => _isLoggedIn;
   bool get isGuestMode => _isGuestMode;
-  bool get isGuestCheckoutOnlyEnabled => _isGuestCheckoutOnlyEnabled;
+  bool get memberOnly => _memberOnly;
+  bool get isGuestCheckoutOnlyEnabled => !_memberOnly && _isGuestCheckoutOnlyEnabled;
   List<CartItem> get cartItems => _cartItems;
 
   Future<void> _initialize() async {
@@ -85,10 +87,11 @@ class AuthProvider with ChangeNotifier {
     notifyListeners();
 
     try {
+      _memberOnly = await _kioskConfigService.isMemberOnly();
       final enabled = await _kioskConfigService.isGuestModeEnabled();
       _isGuestCheckoutOnlyEnabled = enabled;
 
-      if (enabled) {
+      if (isGuestCheckoutOnlyEnabled) {
         _activateGuestMode(notify: false);
       } else {
         _userInfo = _emptyUserInfo;
@@ -104,6 +107,7 @@ class AuthProvider with ChangeNotifier {
   }
 
   void _activateGuestMode({bool notify = true}) {
+    if (_memberOnly) return;
     _cancelSessionTimer();
     _isGuestMode = true;
     _isLoggedIn = false;
@@ -374,7 +378,7 @@ class AuthProvider with ChangeNotifier {
       _isSessionExpired = false;
       _cartItems.clear();
 
-      if (_isGuestCheckoutOnlyEnabled) {
+      if (isGuestCheckoutOnlyEnabled) {
         _isGuestMode = true;
         _userInfo = _guestUserInfo;
       } else {
@@ -441,7 +445,7 @@ class AuthProvider with ChangeNotifier {
     _cartItems.clear();
     _itemService.clearItemCache();
 
-    if (_isGuestCheckoutOnlyEnabled) {
+    if (isGuestCheckoutOnlyEnabled) {
       _isGuestMode = true;
       _userInfo = _guestUserInfo;
     } else {
@@ -468,6 +472,15 @@ class AuthProvider with ChangeNotifier {
     _itemService.clearItemCache();
     _userInfo = _emptyUserInfo;
     notifyListeners();
+  }
+
+  void applyMemberOnly(bool enabled) {
+    _memberOnly = enabled;
+    if (enabled && _isGuestMode) {
+      switchToMemberMode();
+    } else {
+      notifyListeners();
+    }
   }
 
   void setGuestCheckoutOnlyEnabled(bool enabled) {

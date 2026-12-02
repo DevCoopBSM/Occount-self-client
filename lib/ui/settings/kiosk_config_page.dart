@@ -18,6 +18,7 @@ class _KioskConfigPageState extends State<KioskConfigPage> {
   String? _currentKioskId;
   bool _isLoading = false;
   bool _guestModeEnabled = false;
+  bool _savingMode = false;
   bool _sseModeEnabled = true;
   bool _isEditingKioskId = false;
 
@@ -138,10 +139,8 @@ class _KioskConfigPageState extends State<KioskConfigPage> {
       ),
       body: _isLoading
           ? const Center(child: CircularProgressIndicator())
-          : Padding(
+          : ListView(
               padding: const EdgeInsets.all(24.0),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
                     isAlreadySet ? '키오스크 ID 정보' : '키오스크 ID 설정',
@@ -320,6 +319,26 @@ class _KioskConfigPageState extends State<KioskConfigPage> {
                   const SizedBox(height: 32),
 
                   // 비회원 모드 설정
+                  SwitchListTile(
+                    title: const Text('회원 전용'),
+                    subtitle: const Text('회원 로그인만 허용하고 회원/비회원 전환 버튼을 숨깁니다.'),
+                    value: context.watch<AuthProvider>().memberOnly,
+                    onChanged: _savingMode ? null : (value) async {
+                      final auth = context.read<AuthProvider>();
+                      setState(() => _savingMode = true);
+                      try {
+                        if (!await context.read<KioskConfigService>().setMemberOnly(value)) {
+                          throw StateError('회원 전용 설정 저장 실패');
+                        }
+                        auth.applyMemberOnly(value);
+                      } catch (_) {
+                        if (mounted) _showErrorSnackBar('회원 전용 설정을 저장하지 못했습니다');
+                      } finally {
+                        if (mounted) setState(() => _savingMode = false);
+                      }
+                    },
+                  ),
+                  if (!context.watch<AuthProvider>().memberOnly)
                   Container(
                     width: double.infinity,
                     padding: const EdgeInsets.all(20),
@@ -452,7 +471,7 @@ class _KioskConfigPageState extends State<KioskConfigPage> {
                     ),
                   ),
 
-                  const Spacer(),
+                  const SizedBox(height: 32),
 
                   // 도움말
                   Container(
@@ -486,7 +505,6 @@ class _KioskConfigPageState extends State<KioskConfigPage> {
                     ),
                   ),
                 ],
-              ),
             ),
     );
   }

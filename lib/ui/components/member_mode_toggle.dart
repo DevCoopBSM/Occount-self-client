@@ -80,6 +80,9 @@ class _MemberModeToggleState extends State<MemberModeToggle> {
 
   @override
   Widget build(BuildContext context) {
+    if (context.select<AuthProvider, bool>((p) => p.memberOnly)) {
+      return const SizedBox.shrink();
+    }
     final isGuestMode = _pendingGuest ??
         context.select<AuthProvider, bool>((p) => p.isGuestMode);
 
