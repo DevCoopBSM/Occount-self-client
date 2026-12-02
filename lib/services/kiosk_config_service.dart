@@ -51,6 +51,13 @@ class KioskConfigService {
   }
 
   static const String _guestModeKey = 'guest_mode_enabled';
+  static const String _memberOnlyKey = 'member_only';
+
+  Future<bool> isMemberOnly() async =>
+      (await SharedPreferences.getInstance()).getBool(_memberOnlyKey) ?? false;
+
+  Future<bool> setMemberOnly(bool enabled) async =>
+      (await SharedPreferences.getInstance()).setBool(_memberOnlyKey, enabled);
 
   Future<bool> isGuestModeEnabled() async {
     try {

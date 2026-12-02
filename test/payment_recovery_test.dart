@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -25,6 +26,136 @@ class _TestApiConfig extends ApiConfig {
 }
 
 void main() {
+  setUp(() => FlutterSecureStorage.setMockInitialValues({}));
+
+  testWidgets('startup reconciles only the saved guest order', (tester) async {
+    const prefsKey = 'pending_payment_order_id';
+    const secureKey = 'pending_guest_payment';
+    SharedPreferences.setMockInitialValues({prefsKey: '42', 'kiosk_id': '1'});
+    FlutterSecureStorage.setMockInitialValues({
+      secureKey: '{"orderId":"42","token":"guest-secret"}',
+    });
+    var result = 'TIMED_OUT';
+    final config = KioskConfigService();
+    final client = ApiClient(
+      client: MockClient((request) async {
+        expect(request.method, 'GET');
+        expect(request.url.path, '/orders/42');
+        expect(request.headers['X-Order-Token'], 'guest-secret');
+        return http.Response('{"order_id":42,"status":"$result"}', 200);
+      }),
+      apiConfig: _TestApiConfig(),
+      kioskConfigService: config,
+    );
+    final items = ItemService(client);
+    PaymentProvider provider() =>
+        PaymentProvider(PaymentService(client, config), items, ChargeService());
+    final first = provider();
+    await first.recoverGuestOrderOnStartup(() => null);
+    final prefs = await SharedPreferences.getInstance();
+    expect(prefs.getString(prefsKey), '42');
+    first.dispose();
+
+    result = 'COMPLETED';
+    final restarted = provider();
+    await restarted.recoverGuestOrderOnStartup(() => null);
+    expect(prefs.getString(prefsKey), isNull);
+    expect(await const FlutterSecureStorage().read(key: secureKey), isNull);
+    expect(prefs.getString('kiosk_id'), '1');
+    restarted.dispose();
+  });
+
+  for (final scenario in [
+    'wrong order', 'offline', 'TIMED_OUT', 'COMPENSATION_FAILED',
+  ]) {
+    final offline = scenario == 'offline';
+    final wrongOrder = scenario == 'wrong order';
+    final blocked = !offline && !wrongOrder;
+    testWidgets(
+      'guest restart handles $scenario without creating another order',
+      (tester) async {
+        const prefsKey = 'pending_payment_order_id';
+        const secureKey = 'pending_guest_payment';
+        const record = '{"orderId":"42","token":"guest-secret"}';
+        SharedPreferences.setMockInitialValues({
+          prefsKey: '42',
+          'guest_mode_enabled': true,
+          'kiosk_id': '1',
+        });
+        FlutterSecureStorage.setMockInitialValues({secureKey: record});
+        final requests = <http.Request>[];
+        var backOnline = false;
+        final config = KioskConfigService();
+        final client = ApiClient(
+          client: MockClient((request) async {
+            requests.add(request);
+            if (offline && !backOnline) throw http.ClientException('offline');
+            final id = wrongOrder ? 99 : 42;
+            final status = blocked && !backOnline ? scenario : 'COMPLETED';
+            return http.Response('{"order_id":$id,"status":"$status"}', 200);
+          }),
+          apiConfig: _TestApiConfig(),
+          kioskConfigService: config,
+        );
+        final items = ItemService(client);
+        final auth = AuthProvider(AuthService(client), config, items);
+        final payment = PaymentProvider(
+          PaymentService(client, config), items, ChargeService(),
+        );
+        late BuildContext pageContext;
+        await tester.pumpWidget(ChangeNotifierProvider.value(
+          value: auth,
+          child: MaterialApp(home: Builder(builder: (context) {
+            pageContext = context;
+            return const Scaffold();
+          })),
+        ));
+        final prefs = await SharedPreferences.getInstance();
+        const storage = FlutterSecureStorage();
+        await payment.recoverGuestOrderOnStartup(
+          () => ScaffoldMessenger.of(pageContext),
+        );
+        await tester.pumpAndSettle();
+        expect(requests, hasLength(1));
+        expect(find.byType(SnackBar), findsNothing);
+        expect(prefs.getString(prefsKey), '42');
+        expect(await storage.read(key: secureKey), record);
+
+        final attempt = payment.processPayment(context: pageContext);
+        await tester.pumpAndSettle();
+        expect(find.textContaining('주문 ID: 42'), findsOneWidget);
+        expect(find.textContaining('마지막 확인 상태:'),
+            blocked ? findsOneWidget : findsNothing);
+        if (blocked) expect(find.textContaining(scenario), findsOneWidget);
+        expect(requests, hasLength(2));
+        expect(prefs.getString(prefsKey), '42');
+        expect(await storage.read(key: secureKey), record);
+        if (!wrongOrder) {
+          backOnline = true;
+          await tester.tap(find.text('주문 상태 다시 확인'));
+        } else {
+          await tester.tap(find.text('닫기'));
+        }
+        await tester.pumpAndSettle();
+        await attempt;
+        expect(requests, hasLength(wrongOrder ? 2 : 3));
+        for (final request in requests) {
+          expect(request.method, 'GET');
+          expect(request.url.path, '/orders/42');
+          expect(request.headers['X-Order-Token'], 'guest-secret');
+        }
+        expect(find.textContaining('이미 결제되었습니다'),
+            wrongOrder ? findsNothing : findsOneWidget);
+        expect(prefs.getString(prefsKey), wrongOrder ? '42' : isNull);
+        expect(await storage.read(key: secureKey), wrongOrder ? record : isNull);
+        expect(prefs.getString('kiosk_id'), '1');
+        await tester.pumpWidget(const SizedBox.shrink());
+        payment.dispose();
+        auth.dispose();
+      },
+    );
+  }
+
   for (final scenario in ['watch', 'conflict', 'retry', 'already accepted']) {
     final cancel = scenario != 'watch';
     final uncertain = scenario == 'retry' || scenario == 'already accepted';
@@ -115,6 +246,8 @@ void main() {
       expect(find.text('결제 결과 확인 필요'), findsOneWidget);
       final prefs = await SharedPreferences.getInstance();
       expect(prefs.getString('pending_payment_order_id'), orderId);
+      expect(await const FlutterSecureStorage().read(key: 'pending_guest_payment'),
+          isNotNull);
       expect(prefs.getKeys().map(prefs.get), isNot(contains(token)));
       expect(payment.isPaymentInProgress, isTrue);
       await payment.processPayment(context: pageContext);
@@ -135,6 +268,8 @@ void main() {
       await flow;
       expect(payment.isPaymentInProgress, isFalse);
       expect(prefs.getString('pending_payment_order_id'), isNull);
+      expect(await const FlutterSecureStorage().read(key: 'pending_guest_payment'),
+          isNull);
       await tester.pumpWidget(const SizedBox.shrink());
       payment.dispose();
       auth.dispose();

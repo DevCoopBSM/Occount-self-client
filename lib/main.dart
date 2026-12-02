@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
@@ -103,11 +105,21 @@ Future<void> main() async {
       create: (context) => ItemProvider(context.read<ItemService>()),
     ),
     ChangeNotifierProvider<PaymentProvider>(
-      create: (context) => PaymentProvider(
-        context.read<PaymentService>(),
-        context.read<ItemService>(),
-        context.read<ChargeService>(),
-      ),
+      lazy: false,
+      create: (context) {
+        final payment = PaymentProvider(
+          context.read<PaymentService>(),
+          context.read<ItemService>(),
+          context.read<ChargeService>(),
+        );
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!context.mounted) return;
+          unawaited(payment.recoverGuestOrderOnStartup(
+            () => rootScaffoldMessengerKey.currentState,
+          ));
+        });
+        return payment;
+      },
     ),
   ];
 
