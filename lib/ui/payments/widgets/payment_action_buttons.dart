@@ -73,22 +73,42 @@ class PaymentActionButtons extends StatelessWidget {
                 }
 
                 if (!authProvider.isGuestMode) {
-                  final member = authProvider.userInfo;
+                  final memberCode = authProvider.userInfo.userCode;
                   final confirmed = await showDialog<bool>(
                     context: context,
-                    builder: (_) => PointAccountDialog(
-                      memberName: member.userName,
-                      balance: member.userPoint,
-                      amounts: paymentProvider.calculatePayment(
-                        authProvider.cartItems,
-                        member.userPoint,
-                      ),
+                    builder: (_) => ListenableBuilder(
+                      listenable: authProvider,
+                      builder: (dialogContext, _) {
+                        final member = authProvider.userInfo;
+                        if (member.userCode != memberCode ||
+                            authProvider.isGuestMode ||
+                            member.userName.trim().isEmpty) {
+                          return AlertDialog(
+                            title: const Text('회원 정보 확인 필요'),
+                            actions: [
+                              TextButton(
+                                onPressed: () =>
+                                    Navigator.pop(dialogContext, false),
+                                child: const Text('취소'),
+                              )
+                            ],
+                          );
+                        }
+                        return PointAccountDialog(
+                          memberName: member.userName,
+                          balance: member.userPoint,
+                          amounts: paymentProvider.calculatePayment(
+                            authProvider.cartItems,
+                            member.userPoint,
+                          ),
+                        );
+                      },
                     ),
                   );
                   if (!context.mounted ||
                       confirmed != true ||
                       authProvider.isGuestMode ||
-                      authProvider.userInfo.userCode != member.userCode ||
+                      authProvider.userInfo.userCode != memberCode ||
                       authProvider.cartItems.isEmpty) return;
                 }
                 await paymentProvider.processPayment(
