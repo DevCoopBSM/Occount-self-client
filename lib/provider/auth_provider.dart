@@ -32,6 +32,8 @@ class AuthProvider with ChangeNotifier {
   final ItemService _itemService;
   final Logger _logger = Logger('AuthProvider');
   bool _isLoading = false;
+  bool _memberLookupFailed = false;
+  int _memberSession = 0;
   String? _error;
   bool _isLoggedIn = false;
   bool _isGuestMode = false;
@@ -73,6 +75,7 @@ class AuthProvider with ChangeNotifier {
   bool get isSessionExpired => _isSessionExpired;
 
   bool get isLoading => _isLoading;
+  bool get memberLookupFailed => _memberLookupFailed;
   String? get error => _error;
   UserInfo get userInfo => _userInfo;
   bool get isLoggedIn => _isLoggedIn;
@@ -155,6 +158,8 @@ class AuthProvider with ChangeNotifier {
       final prefs = await SharedPreferences.getInstance();
       await prefs.setString('userCode', codeNumber);
 
+      _memberSession++;
+      _memberLookupFailed = false;
       _userInfo = UserInfo(
         userCode: codeNumber,
         userName: '',
@@ -268,23 +273,39 @@ class AuthProvider with ChangeNotifier {
     _prefetchedLoginResult = null;
   }
 
+  Future<void> retryMemberLookup() async {
+    if (!_memberLookupFailed || !_isLoggedIn || _isGuestMode) return;
+    _memberLookupFailed = false;
+    notifyListeners();
+    await _loadUserInfoInBackground(_userInfo.userCode);
+  }
+
   /// 백그라운드에서 사용자 이름과 포인트를 비동기 로드
   Future<void> _loadUserInfoInBackground(String userBarcode) async {
+    final session = _memberSession;
+    bool current() => _isLoggedIn && !_isGuestMode && session == _memberSession;
     try {
       final userInfo = await _authService.fetchUserInfo(userBarcode);
+      if (!current()) return;
+      if (userInfo.userName.trim().isEmpty) throw StateError('회원 이름 누락');
 
       // SharedPreferences에도 저장
       final prefs = await SharedPreferences.getInstance();
+      if (!current()) return;
       await prefs.setString('userName', userInfo.userName);
+      if (!current()) return;
       await prefs.setInt('userPoint', userInfo.userPoint);
 
+      if (!current()) return;
       _userInfo = userInfo;
       notifyListeners();
 
       _logger.info('✅ 백그라운드 사용자 정보 로드 완료: ${userInfo.userName}');
     } catch (e) {
+      if (!current()) return;
+      _memberLookupFailed = true;
+      notifyListeners();
       _logger.severe('❌ 백그라운드 사용자 정보 로드 실패: $e');
-      // 사용자에게 알리지 않음 — 바코드 스캔은 계속 가능
     }
   }
 

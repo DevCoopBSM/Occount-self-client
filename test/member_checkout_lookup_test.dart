@@ -15,6 +15,19 @@ class _Member extends ChangeNotifier implements AuthProvider {
   @override
   bool get isGuestMode => false;
   @override
+  bool memberLookupFailed = false;
+  void failLookup() {
+    memberLookupFailed = true;
+    notifyListeners();
+  }
+
+  @override
+  Future<void> retryMemberLookup() async {
+    memberLookupFailed = false;
+    finishLookup();
+  }
+
+  @override
   List<CartItem> get cartItems => [];
   void finishLookup() {
     userInfo = UserInfo(
@@ -56,7 +69,10 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byType(AlertDialog), findsOneWidget);
     expect(find.text('결제하기'), findsNothing);
-    member.finishLookup();
+    member.failLookup();
+    await tester.pumpAndSettle();
+    expect(find.text('결제하기'), findsNothing);
+    await tester.tap(find.text('다시 시도'));
     await tester.pumpAndSettle();
     expect(find.text('김아리'), findsOneWidget);
     expect(find.text('800원'), findsOneWidget);

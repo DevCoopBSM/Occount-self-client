@@ -83,9 +83,16 @@ class PaymentActionButtons extends StatelessWidget {
                         if (member.userCode != memberCode ||
                             authProvider.isGuestMode ||
                             member.userName.trim().isEmpty) {
+                          final failed = member.userCode == memberCode &&
+                              !authProvider.isGuestMode &&
+                              authProvider.memberLookupFailed;
                           return AlertDialog(
-                            title: const Text('회원 정보 확인 필요'),
+                            title: Text(failed ? '회원 정보 조회 실패' : '회원 정보 확인 필요'),
                             actions: [
+                              if (failed)
+                                TextButton(
+                                    onPressed: authProvider.retryMemberLookup,
+                                    child: const Text('다시 시도')),
                               TextButton(
                                 onPressed: () =>
                                     Navigator.pop(dialogContext, false),
