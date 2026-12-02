@@ -6,6 +6,7 @@ import '../../../provider/auth_provider.dart';
 import '../../../provider/payment_provider.dart';
 import './non_barcode_dialog.dart';
 import './all_items_dialog.dart';
+import 'group_points_dialog.dart';
 
 class BarcodeInput extends StatefulWidget {
   const BarcodeInput({Key? key}) : super(key: key);
@@ -130,10 +131,11 @@ class BarcodeInputState extends State<BarcodeInput>
         ),
         const SizedBox(width: 12),
         Expanded(
-          flex: 2,
+          flex: authProvider.isGuestMode ? 2 : 4,
           child: Row(
             children: [
               Expanded(
+                flex: 2,
                 child: SizedBox(
                   height: 45,
                   child: mainTextButton(
@@ -161,6 +163,7 @@ class BarcodeInputState extends State<BarcodeInput>
               ),
               const SizedBox(width: 8),
               Expanded(
+                flex: 2,
                 child: SizedBox(
                   height: 45,
                   child: mainTextButton(
@@ -186,6 +189,27 @@ class BarcodeInputState extends State<BarcodeInput>
                   ),
                 ),
               ),
+              if (!authProvider.isGuestMode) ...[
+                const SizedBox(width: 8),
+                Expanded(
+                  child: SizedBox(
+                    height: 45,
+                    child: MainTextButton(
+                      horizontalPadding: 8,
+                      text: Center(
+                        child: Text('팀 기능', style: textStyle.copyWith(fontSize: 14)),
+                      ),
+                      onTap: () async {
+                        await showDialog<void>(
+                          context: context,
+                          builder: (_) => const GroupPointsDialog(),
+                        );
+                        restoreBarcodeFocus();
+                      },
+                    ),
+                  ),
+                ),
+              ],
             ],
           ),
         ),

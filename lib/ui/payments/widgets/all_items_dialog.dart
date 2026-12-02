@@ -28,64 +28,55 @@ class _AllItemsDialogState extends State<AllItemsDialog> {
     super.dispose();
   }
 
-  void _updateSearch(String value) {
-    final query = value.trim().toLowerCase();
-    if (query != _searchQuery) setState(() => _searchQuery = query);
+  void _openTouchKeyboard() => setState(() => _keyboardOpen = true);
+
+  void _closeTouchKeyboard() {
+    FocusScope.of(context).unfocus();
+    setState(() {
+      _keyboardOpen = false;
+      _searchQuery = _searchController.text.trim().toLowerCase();
+    });
   }
 
-  Future<void> _openTouchKeyboard() async {
-    if (_keyboardOpen) return;
-    _keyboardOpen = true;
-    FocusScope.of(context).unfocus();
-    try {
-      await showDialog<void>(
-        context: context,
-        barrierColor: Colors.grey.shade600,
-        builder: (dialogContext) => Dialog(
-          backgroundColor: const Color(0xFFF5F5F5),
-          surfaceTintColor: Colors.transparent,
-          alignment: Alignment.topCenter,
-          insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 940),
-            child: SingleChildScrollView(
-              padding: const EdgeInsets.all(24),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  TextField(
-                    autofocus: true,
-                    controller: _searchController,
-                    keyboardType: TextInputType.none,
-                    textInputAction: TextInputAction.done,
-                    style: DevCoopTextStyle.medium_20,
-                    decoration: const InputDecoration(
-                      labelText: '상품명 입력',
-                      border: OutlineInputBorder(),
-                    ),
-                    onSubmitted: (_) => Navigator.of(dialogContext).pop(),
+  Widget _keyboardPanel() => Dialog(
+        backgroundColor: const Color(0xFFF5F5F5),
+        elevation: 12,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+        insetPadding: const EdgeInsets.all(24),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 940),
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.all(24),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                TextField(
+                  autofocus: true,
+                  controller: _searchController,
+                  keyboardType: TextInputType.none,
+                  textInputAction: TextInputAction.done,
+                  style: DevCoopTextStyle.medium_20,
+                  decoration: const InputDecoration(
+                    labelText: '상품명 입력',
+                    border: OutlineInputBorder(),
                   ),
-                  const SizedBox(height: 16),
-                  ValueListenableBuilder<TextEditingValue>(
-                    valueListenable: _searchController,
-                    builder: (_, value, __) => CatalogTouchKeyboard(
-                      text: value.text,
-                      onChanged: _applyTouchInput,
-                      onDone: () => Navigator.of(dialogContext).pop(),
-                    ),
+                  onSubmitted: (_) => _closeTouchKeyboard(),
+                ),
+                const SizedBox(height: 16),
+                ValueListenableBuilder<TextEditingValue>(
+                  valueListenable: _searchController,
+                  builder: (_, value, __) => CatalogTouchKeyboard(
+                    text: value.text,
+                    onChanged: _applyTouchInput,
+                    onDone: _closeTouchKeyboard,
                   ),
-                ],
-              ),
+                ),
+              ],
             ),
           ),
         ),
       );
-    } finally {
-      _keyboardOpen = false;
-      if (mounted) _updateSearch(_searchController.text);
-    }
-  }
 
   void _applyTouchInput(String value) {
     _searchController.value = TextEditingValue(
@@ -98,8 +89,7 @@ class _AllItemsDialogState extends State<AllItemsDialog> {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      Provider.of<PaymentProvider>(context, listen: false)
-          .loadAllItems();
+      Provider.of<PaymentProvider>(context, listen: false).loadAllItems();
     });
   }
 
@@ -162,196 +152,226 @@ class _AllItemsDialogState extends State<AllItemsDialog> {
 
   @override
   Widget build(BuildContext context) {
-    return Dialog(
-      child: Container(
-        width: MediaQuery.of(context).size.width * 0.8,
-        height: MediaQuery.of(context).size.height * 0.8,
-        padding: const EdgeInsets.all(20),
-        child: Column(
-          children: [
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                Text(
-                  '전체 상품',
-                  style: DevCoopTextStyle.bold_30.copyWith(
-                    color: DevCoopColors.black,
-                  ),
-                ),
-                IconButton(
-                  icon: const Icon(Icons.close),
-                  onPressed: () => Navigator.of(context).pop(),
-                ),
-              ],
-            ),
-            const SizedBox(height: 20),
-            Expanded(
-              child: Consumer<PaymentProvider>(
-                builder: (context, paymentProvider, _) {
-                  if (paymentProvider.isLoading) {
-                    return const Center(child: CircularProgressIndicator());
-                  }
-
-                  if (paymentProvider.allItems.isEmpty) {
-                    return Center(
-                      child: Column(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: [
-                          Icon(
-                            Icons.inventory_2_outlined,
-                            size: 80,
-                            color: Colors.grey[400],
+    return PopScope(
+      canPop: !_keyboardOpen,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop && _keyboardOpen) _closeTouchKeyboard();
+      },
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          ExcludeFocus(
+            excluding: _keyboardOpen,
+            child: Dialog(
+              child: Container(
+                width: MediaQuery.of(context).size.width * 0.8,
+                height: MediaQuery.of(context).size.height * 0.8,
+                padding: const EdgeInsets.all(20),
+                child: Column(
+                  children: [
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Text(
+                          '전체 상품',
+                          style: DevCoopTextStyle.bold_30.copyWith(
+                            color: DevCoopColors.black,
                           ),
-                          const SizedBox(height: 16),
-                          Text(
-                            '상품이 없습니다.',
-                            style: DevCoopTextStyle.bold_20.copyWith(
-                              color: Colors.grey[600],
-                            ),
-                          ),
-                        ],
-                      ),
-                    );
-                  }
-
-                  final categories = [
-                    '전체',
-                    ...getUniqueCategories(paymentProvider.allItems)
-                  ];
-
-                  final matchingItems = _filterItems(
-                    paymentProvider.allItems,
-                    _selectedCategory,
-                  );
-
-                  return Column(
-                    children: [
-                      SizedBox(
-                        height: 50,
-                        child: ListView.builder(
-                          scrollDirection: Axis.horizontal,
-                          itemCount: categories.length,
-                          itemBuilder: (context, index) {
-                            return Padding(
-                              padding:
-                                  const EdgeInsets.symmetric(horizontal: 4),
-                              child: FilterChip(
-                                label: Text(categories[index]),
-                                selected:
-                                    _selectedCategory == categories[index],
-                                onSelected: (selected) {
-                                  setState(() {
-                                    _selectedCategory = categories[index];
-                                  });
-                                },
-                              ),
-                            );
-                          },
                         ),
-                      ),
-                      const SizedBox(height: 10),
-                      TextField(
-                        controller: _searchController,
-                        readOnly: true,
-                        showCursor: false,
-                        enableInteractiveSelection: false,
-                        onTap: _openTouchKeyboard,
-                        style: DevCoopTextStyle.medium_20,
-                        decoration: const InputDecoration(
-                          labelText: '상품명 검색',
-                          prefixIcon: Icon(Icons.search),
-                          border: OutlineInputBorder(),
+                        IconButton(
+                          icon: const Icon(Icons.close),
+                          onPressed: () => Navigator.of(context).pop(),
                         ),
-                      ),
-                      const SizedBox(height: 10),
-                      Expanded(
-                        child: ListView.builder(
-                          key: ValueKey(_searchQuery),
-                          itemCount:
-                              matchingItems.isEmpty ? 1 : matchingItems.length,
-                          itemBuilder: (context, index) {
-                            if (matchingItems.isEmpty) {
-                              return const Padding(
-                                padding: EdgeInsets.symmetric(vertical: 16),
-                                child: Text(
-                                  '검색 결과가 없습니다.',
-                                  textAlign: TextAlign.center,
-                                  style: DevCoopTextStyle.medium_20,
-                                ),
-                              );
-                            }
-                            final item = matchingItems[index];
-                            return Padding(
-                              padding:
-                                  const EdgeInsets.symmetric(vertical: 4),
-                              child: mainTextButton(
-                                color: DevCoopColors.grey,
-                                text: Padding(
-                                  padding: const EdgeInsets.symmetric(
-                                      horizontal: 16),
-                                  child: Row(
-                                    mainAxisAlignment:
-                                        MainAxisAlignment.spaceBetween,
-                                    children: [
-                                      Expanded(
-                                        child: Column(
-                                          crossAxisAlignment:
-                                              CrossAxisAlignment.start,
-                                          children: [
-                                            Text(
-                                              item.itemName,
-                                              style: DevCoopTextStyle.bold_20,
-                                              overflow: TextOverflow.ellipsis,
-                                            ),
-                                            if (item.itemCategory.isNotEmpty)
-                                              Text(
-                                                item.itemCategory,
-                                                style: DevCoopTextStyle
-                                                    .medium_20
-                                                    .copyWith(
-                                                  color: Colors.black54,
-                                                ),
-                                              ),
-                                            if (item.itemCode.isNotEmpty)
-                                              Text(
-                                                '바코드: ${item.itemCode}',
-                                                style: DevCoopTextStyle
-                                                    .medium_20
-                                                    .copyWith(
-                                                  color: Colors.black38,
-                                                  fontSize: 14,
-                                                ),
-                                              ),
-                                          ],
-                                        ),
-                                      ),
-                                      Text(
-                                        '${NumberFormatUtil.convert1000Number(item.itemPrice)}원',
-                                        style: DevCoopTextStyle.bold_20,
-                                      ),
-                                    ],
+                      ],
+                    ),
+                    const SizedBox(height: 20),
+                    Expanded(
+                      child: Consumer<PaymentProvider>(
+                        builder: (context, paymentProvider, _) {
+                          if (paymentProvider.isLoading) {
+                            return const Center(
+                                child: CircularProgressIndicator());
+                          }
+
+                          if (paymentProvider.allItems.isEmpty) {
+                            return Center(
+                              child: Column(
+                                mainAxisAlignment: MainAxisAlignment.center,
+                                children: [
+                                  Icon(
+                                    Icons.inventory_2_outlined,
+                                    size: 80,
+                                    color: Colors.grey[400],
                                   ),
-                                ),
-                                onTap: () {
-                                  _addItemToCart(context, item);
-                                },
+                                  const SizedBox(height: 16),
+                                  Text(
+                                    '상품이 없습니다.',
+                                    style: DevCoopTextStyle.bold_20.copyWith(
+                                      color: Colors.grey[600],
+                                    ),
+                                  ),
+                                ],
                               ),
                             );
-                          },
-                        ),
+                          }
+
+                          final categories = [
+                            '전체',
+                            ...getUniqueCategories(paymentProvider.allItems)
+                          ];
+
+                          final matchingItems = _filterItems(
+                            paymentProvider.allItems,
+                            _selectedCategory,
+                          );
+
+                          return Column(
+                            children: [
+                              SizedBox(
+                                height: 50,
+                                child: ListView.builder(
+                                  scrollDirection: Axis.horizontal,
+                                  itemCount: categories.length,
+                                  itemBuilder: (context, index) {
+                                    return Padding(
+                                      padding: const EdgeInsets.symmetric(
+                                          horizontal: 4),
+                                      child: FilterChip(
+                                        label: Text(categories[index]),
+                                        selected: _selectedCategory ==
+                                            categories[index],
+                                        onSelected: (selected) {
+                                          setState(() {
+                                            _selectedCategory =
+                                                categories[index];
+                                          });
+                                        },
+                                      ),
+                                    );
+                                  },
+                                ),
+                              ),
+                              const SizedBox(height: 10),
+                              TextField(
+                                controller: _searchController,
+                                readOnly: true,
+                                showCursor: false,
+                                enableInteractiveSelection: false,
+                                onTap: _openTouchKeyboard,
+                                style: DevCoopTextStyle.medium_20,
+                                decoration: const InputDecoration(
+                                  labelText: '상품명 검색',
+                                  prefixIcon: Icon(Icons.search),
+                                  border: OutlineInputBorder(),
+                                ),
+                              ),
+                              const SizedBox(height: 10),
+                              Expanded(
+                                child: ListView.builder(
+                                  key: ValueKey(_searchQuery),
+                                  itemCount: matchingItems.isEmpty
+                                      ? 1
+                                      : matchingItems.length,
+                                  itemBuilder: (context, index) {
+                                    if (matchingItems.isEmpty) {
+                                      return const Padding(
+                                        padding:
+                                            EdgeInsets.symmetric(vertical: 16),
+                                        child: Text(
+                                          '검색 결과가 없습니다.',
+                                          textAlign: TextAlign.center,
+                                          style: DevCoopTextStyle.medium_20,
+                                        ),
+                                      );
+                                    }
+                                    final item = matchingItems[index];
+                                    return Padding(
+                                      padding: const EdgeInsets.symmetric(
+                                          vertical: 4),
+                                      child: mainTextButton(
+                                        color: DevCoopColors.grey,
+                                        text: Padding(
+                                          padding: const EdgeInsets.symmetric(
+                                              horizontal: 16),
+                                          child: Row(
+                                            mainAxisAlignment:
+                                                MainAxisAlignment.spaceBetween,
+                                            children: [
+                                              Expanded(
+                                                child: Column(
+                                                  crossAxisAlignment:
+                                                      CrossAxisAlignment.start,
+                                                  children: [
+                                                    Text(
+                                                      item.itemName,
+                                                      style: DevCoopTextStyle
+                                                          .bold_20,
+                                                      overflow:
+                                                          TextOverflow.ellipsis,
+                                                    ),
+                                                    if (item.itemCategory
+                                                        .isNotEmpty)
+                                                      Text(
+                                                        item.itemCategory,
+                                                        style: DevCoopTextStyle
+                                                            .medium_20
+                                                            .copyWith(
+                                                          color: Colors.black54,
+                                                        ),
+                                                      ),
+                                                    if (item
+                                                        .itemCode.isNotEmpty)
+                                                      Text(
+                                                        '바코드: ${item.itemCode}',
+                                                        style: DevCoopTextStyle
+                                                            .medium_20
+                                                            .copyWith(
+                                                          color: Colors.black38,
+                                                          fontSize: 14,
+                                                        ),
+                                                      ),
+                                                  ],
+                                                ),
+                                              ),
+                                              Text(
+                                                '${NumberFormatUtil.convert1000Number(item.itemPrice)}원',
+                                                style: DevCoopTextStyle.bold_20,
+                                              ),
+                                            ],
+                                          ),
+                                        ),
+                                        onTap: () {
+                                          _addItemToCart(context, item);
+                                        },
+                                      ),
+                                    );
+                                  },
+                                ),
+                              ),
+                            ],
+                          );
+                        },
                       ),
-                    ],
-                  );
-                },
+                    ),
+                    const SizedBox(height: 16),
+                    mainTextButton(
+                      text: '닫기',
+                      onTap: () => Navigator.of(context).pop(),
+                    ),
+                  ],
+                ),
               ),
             ),
-            const SizedBox(height: 16),
-            mainTextButton(
-              text: '닫기',
-              onTap: () => Navigator.of(context).pop(),
+          ),
+          if (_keyboardOpen) ...[
+            ModalBarrier(
+              color: const Color(0x66181818),
+              onDismiss: _closeTouchKeyboard,
+              semanticsLabel: '자판 닫기',
             ),
+            _keyboardPanel(),
           ],
-        ),
+        ],
       ),
     );
   }

@@ -152,6 +152,19 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('ㅊ'), findsNothing);
       expect(scroll.position.pixels, greaterThan(0));
+      final offset = scroll.position.pixels;
+      final visibleName = find.textContaining(RegExp(r'^과자 \d+$')).hitTestable().first;
+      final row = find.text(tester.widget<Text>(visibleName).data!);
+      await tester.tap(search);
+      await tester.pumpAndSettle();
+      expect(row, findsOneWidget);
+      expect(row.hitTestable(), findsNothing);
+      await tester.tapAt(const Offset(10, 700));
+      await tester.pumpAndSettle();
+      expect(row.hitTestable(), findsOneWidget);
+      expect(tester.state<ScrollableState>(find.descendant(
+        of: list, matching: find.byType(Scrollable),
+      )).position.pixels, offset);
     },
   );
 }
