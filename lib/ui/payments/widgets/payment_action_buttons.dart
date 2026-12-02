@@ -3,6 +3,7 @@ import 'package:provider/provider.dart';
 import '../../../provider/payment_provider.dart';
 import '../../../provider/auth_provider.dart';
 import '../../_constant/component/button.dart';
+import 'point_account_dialog.dart';
 
 class PaymentActionButtons extends StatelessWidget {
   const PaymentActionButtons({Key? key}) : super(key: key);
@@ -36,8 +37,8 @@ class PaymentActionButtons extends StatelessWidget {
                   children: [
                     Icon(Icons.logout, weight: 20),
                     Text("홈으로",
-                        style:
-                            TextStyle(fontSize: 20, fontWeight: FontWeight.bold))
+                        style: TextStyle(
+                            fontSize: 20, fontWeight: FontWeight.bold))
                   ],
                 ),
                 onTap: () async {
@@ -71,7 +72,25 @@ class PaymentActionButtons extends StatelessWidget {
                   return;
                 }
 
-                // 명세서 변경: userCode/userName 제거 — 토큰 기반 인증
+                if (!authProvider.isGuestMode) {
+                  final member = authProvider.userInfo;
+                  final confirmed = await showDialog<bool>(
+                    context: context,
+                    builder: (_) => PointAccountDialog(
+                      memberName: member.userName,
+                      balance: member.userPoint,
+                      amounts: paymentProvider.calculatePayment(
+                        authProvider.cartItems,
+                        member.userPoint,
+                      ),
+                    ),
+                  );
+                  if (!context.mounted ||
+                      confirmed != true ||
+                      authProvider.isGuestMode ||
+                      authProvider.userInfo.userCode != member.userCode ||
+                      authProvider.cartItems.isEmpty) return;
+                }
                 await paymentProvider.processPayment(
                   context: context,
                 );

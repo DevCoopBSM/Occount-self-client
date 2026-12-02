@@ -8,6 +8,7 @@ class MainTextButton extends StatefulWidget {
   final bool isButtonDisabled;
   final Function()? onTap;
   final Color? color;
+  final double horizontalPadding;
 
   const MainTextButton({
     Key? key,
@@ -15,6 +16,7 @@ class MainTextButton extends StatefulWidget {
     this.isButtonDisabled = false,
     required this.onTap,
     this.color,
+    this.horizontalPadding = 50,
   }) : super(key: key);
 
   @override
@@ -46,9 +48,9 @@ class _MainTextButtonState extends State<MainTextButton> {
         transform: isPressed
             ? Matrix4.translationValues(0, 2, 0)
             : Matrix4.translationValues(0, 0, 0),
-        padding: const EdgeInsets.symmetric(
+        padding: EdgeInsets.symmetric(
           vertical: 8,
-          horizontal: 50,
+          horizontal: widget.horizontalPadding,
         ),
         decoration: BoxDecoration(
           borderRadius: BorderRadius.circular(10),
