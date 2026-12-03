@@ -20,6 +20,8 @@ import '../models/payment_response.dart';
 import '../exception/payment_exception.dart';
 import '../exception/api_exception.dart';
 
+enum _PendingAction { retry, unlock }
+
 class PaymentProvider extends ChangeNotifier {
   final PaymentService _paymentService;
   final ItemService _itemService;
@@ -729,7 +731,8 @@ class PaymentProvider extends ChangeNotifier {
         }
         if (!_isSameFlow(flowId) || !context.mounted) return;
         final status = lastConfirmedStatus?.status;
-        final retry = await showDialog<bool>(
+        final canUnlock = auth.memberOnly && auth.isLoggedIn && guestToken == null;
+        final action = await showDialog<_PendingAction>(
           context: context,
           barrierDismissible: false,
           builder: (dialogContext) => AlertDialog(
@@ -737,22 +740,47 @@ class PaymentProvider extends ChangeNotifier {
             content: Text(
               '주문 ID: $orderId\n'
               '${status == null ? '' : '마지막 확인 상태: $status\n'}'
-              '결제가 잠겼습니다. 운영자에게 문의하세요.',
+              '${canUnlock ? '결제 내역을 확인한 뒤 잠금을 해제하세요. 해제해도 이전 결제는 취소되지 않습니다.' : '결제가 잠겼습니다. 운영자에게 문의하세요.'}',
             ),
             actions: [
               if (guestToken != null)
                 TextButton(
-                  onPressed: () => Navigator.of(dialogContext).pop(true),
+                  onPressed: () => Navigator.of(dialogContext).pop(_PendingAction.retry),
                   child: const Text('주문 상태 다시 확인'),
                 ),
-              TextButton(
-                onPressed: () => Navigator.of(dialogContext).pop(false),
-                child: const Text('닫기'),
-              ),
+              if (canUnlock)
+                TextButton(
+                  onPressed: () => Navigator.of(dialogContext).pop(_PendingAction.unlock),
+                  child: const Text('잠금 해제'),
+                )
+              else
+                TextButton(
+                  onPressed: () => Navigator.of(dialogContext).pop(),
+                  child: const Text('닫기'),
+                ),
             ],
           ),
         );
-        if (retry != true) return;
+        if (action == _PendingAction.unlock && _isSameFlow(flowId) &&
+            auth.isLoggedIn && auth.memberOnly &&
+            prefs.getString(_pendingOrderIdKey) == orderId) {
+          var removed = false;
+          try {
+            removed = await prefs.remove(_pendingOrderIdKey);
+          } catch (e) {
+            _logger.warning('잠금 삭제 실패 - orderId: $orderId (${e.runtimeType})');
+          }
+          // remove evicts the cached ID before persistent storage reports success.
+          if (!removed && !prefs.containsKey(_pendingOrderIdKey)) {
+            await prefs.setString(_pendingOrderIdKey, orderId);
+          }
+          if (context.mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(
+              removed ? '주문 $orderId의 잠금을 해제했습니다.' : '잠금을 해제하지 못했습니다.',
+            )));
+          }
+        }
+        if (action != _PendingAction.retry) return;
       }
     } finally {
       if (_isSameFlow(flowId)) _resetPaymentFlowState();
