@@ -7,6 +7,7 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:shared_preferences_platform_interface/shared_preferences_platform_interface.dart';
 
 import 'package:occount_self/api/api_client.dart';
 import 'package:occount_self/api/api_config.dart';
@@ -30,6 +31,15 @@ class _LoggedInMember extends AuthProvider {
 
   @override
   bool get isLoggedIn => true;
+}
+
+class _FailingRemoveStore extends InMemorySharedPreferencesStore {
+  _FailingRemoveStore(this.onRemove) : super.withData({});
+
+  final Future<bool> Function() onRemove;
+
+  @override
+  Future<bool> remove(String key) => onRemove();
 }
 
 void main() {
@@ -283,8 +293,8 @@ void main() {
     });
   }
 
-  testWidgets('manual unlock after 403 clears only the displayed lock without charging',
-      (tester) async {
+  for (final outcome in ['success', 'false', 'exception', 'replaced']) {
+    testWidgets('manual unlock after 403: $outcome', (tester) async {
     const key = 'pending_payment_order_id';
     SharedPreferences.setMockInitialValues({
       key: '17013', 'member_only': true, 'accessToken': 'member', 'kiosk_id': '2',
@@ -305,6 +315,15 @@ void main() {
       value: auth, child: const MaterialApp(home: Scaffold()),
     ));
     final prefs = await SharedPreferences.getInstance();
+    if (outcome != 'success') {
+      final original = SharedPreferencesStorePlatform.instance;
+      addTearDown(() => SharedPreferencesStorePlatform.instance = original);
+      SharedPreferencesStorePlatform.instance = _FailingRemoveStore(() async {
+        if (outcome == 'replaced') await prefs.setString(key, '17014');
+        if (outcome == 'exception') throw StateError('remove failed');
+        return false;
+      });
+    }
     final attempt = payment.processPayment(context: tester.element(find.byType(Scaffold)));
     await tester.pumpAndSettle();
     expect(prefs.getString(key), '17013');
@@ -312,7 +331,8 @@ void main() {
     await tester.tap(find.text('잠금 해제'));
     await tester.pumpAndSettle();
     await attempt;
-    expect(prefs.getString(key), isNull);
+    final expected = outcome == 'success' ? null : outcome == 'replaced' ? '17014' : '17013';
+    expect(prefs.getString(key), expected);
     expect(calls, ['GET /orders/17013']);
     expect(prefs.getString('kiosk_id'), '2');
     expect(prefs.getString('accessToken'), 'member');
@@ -320,6 +340,7 @@ void main() {
     payment.dispose();
     auth.dispose();
   });
+  }
 
   testWidgets('dismissing restart recovery does not allow another payment',
       (tester) async {

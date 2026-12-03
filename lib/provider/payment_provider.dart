@@ -764,7 +764,16 @@ class PaymentProvider extends ChangeNotifier {
         if (action == _PendingAction.unlock && _isSameFlow(flowId) &&
             auth.isLoggedIn && auth.memberOnly &&
             prefs.getString(_pendingOrderIdKey) == orderId) {
-          final removed = await prefs.remove(_pendingOrderIdKey);
+          var removed = false;
+          try {
+            removed = await prefs.remove(_pendingOrderIdKey);
+          } catch (e) {
+            _logger.warning('잠금 삭제 실패 - orderId: $orderId (${e.runtimeType})');
+          }
+          // remove evicts the cached ID before persistent storage reports success.
+          if (!removed && !prefs.containsKey(_pendingOrderIdKey)) {
+            await prefs.setString(_pendingOrderIdKey, orderId);
+          }
           if (context.mounted) {
             ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(
               removed ? '주문 $orderId의 잠금을 해제했습니다.' : '잠금을 해제하지 못했습니다.',
