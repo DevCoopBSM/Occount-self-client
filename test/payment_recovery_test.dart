@@ -25,6 +25,13 @@ class _TestApiConfig extends ApiConfig {
   String get API_HOST => 'http://localhost';
 }
 
+class _LoggedInMember extends AuthProvider {
+  _LoggedInMember(super.authService, super.kioskConfigService, super.itemService);
+
+  @override
+  bool get isLoggedIn => true;
+}
+
 void main() {
   setUp(() => FlutterSecureStorage.setMockInitialValues({}));
 
@@ -275,6 +282,44 @@ void main() {
       auth.dispose();
     });
   }
+
+  testWidgets('manual unlock after 403 clears only the displayed lock without charging',
+      (tester) async {
+    const key = 'pending_payment_order_id';
+    SharedPreferences.setMockInitialValues({
+      key: '17013', 'member_only': true, 'accessToken': 'member', 'kiosk_id': '2',
+    });
+    final calls = <String>[];
+    final config = KioskConfigService();
+    final client = ApiClient(
+      client: MockClient((req) async {
+        calls.add('${req.method} ${req.url.path}');
+        return http.Response('{"message":"ORDER_ACCESS_DENIED"}', 403);
+      }),
+      apiConfig: _TestApiConfig(), kioskConfigService: config,
+    );
+    final items = ItemService(client);
+    final auth = _LoggedInMember(AuthService(client), config, items);
+    final payment = PaymentProvider(PaymentService(client, config), items, ChargeService());
+    await tester.pumpWidget(ChangeNotifierProvider<AuthProvider>.value(
+      value: auth, child: const MaterialApp(home: Scaffold()),
+    ));
+    final prefs = await SharedPreferences.getInstance();
+    final attempt = payment.processPayment(context: tester.element(find.byType(Scaffold)));
+    await tester.pumpAndSettle();
+    expect(prefs.getString(key), '17013');
+    expect(find.text('닫기'), findsNothing);
+    await tester.tap(find.text('잠금 해제'));
+    await tester.pumpAndSettle();
+    await attempt;
+    expect(prefs.getString(key), isNull);
+    expect(calls, ['GET /orders/17013']);
+    expect(prefs.getString('kiosk_id'), '2');
+    expect(prefs.getString('accessToken'), 'member');
+    await tester.pumpWidget(const SizedBox.shrink());
+    payment.dispose();
+    auth.dispose();
+  });
 
   testWidgets('dismissing restart recovery does not allow another payment',
       (tester) async {
