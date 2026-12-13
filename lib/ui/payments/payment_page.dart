@@ -8,7 +8,6 @@ import 'widgets/payment_item_header.dart';
 import 'widgets/payment_action_buttons.dart';
 import 'widgets/payment_summary.dart';
 import 'widgets/barcode_input.dart';
-import '../components/member_mode_toggle.dart';
 
 class PaymentPage extends StatefulWidget {
   const PaymentPage({Key? key}) : super(key: key);
@@ -92,13 +91,6 @@ class _PaymentPageState extends State<PaymentPage> {
                     ],
                   ),
                 ),
-                // 로그인한 회원은 "홈으로" 버튼으로 나가므로 비회원일 때만 노출
-                if (authProvider.isGuestMode)
-                  const Positioned(
-                    left: 20,
-                    bottom: 20,
-                    child: MemberModeToggle(),
-                  ),
               ],
             ),
           ),
