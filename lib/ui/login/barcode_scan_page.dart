@@ -6,6 +6,8 @@ import '../_constant/theme/devcoop_colors.dart';
 import 'package:provider/provider.dart';
 import '../../provider/auth_provider.dart';
 import '../components/member_mode_toggle.dart';
+import '../../main.dart';
+import 'widgets/qr_login_panel.dart';
 class BarcodeScanPage extends StatefulWidget {
   const BarcodeScanPage({Key? key}) : super(key: key);
 
@@ -71,6 +73,14 @@ class _BarcodeScanPageState extends State<BarcodeScanPage>
     }
   }
 
+  Future<void> _handleQrApproved(String token) async {
+    final authProvider = Provider.of<AuthProvider>(context, listen: false);
+    await authProvider.loginWithToken(token);
+    if (!mounted) return;
+    rootScaffoldMessengerKey.currentState?.hideCurrentSnackBar();
+    Navigator.of(context).pushNamedAndRemoveUntil('/payment', (route) => false);
+  }
+
   Future<void> handleScan() async {
     if (!mounted) return;
 
@@ -93,7 +103,7 @@ class _BarcodeScanPageState extends State<BarcodeScanPage>
             child: Center(
               child: Container(
                 margin:
-                    const EdgeInsets.symmetric(vertical: 30, horizontal: 90),
+                    const EdgeInsets.symmetric(vertical: 30, horizontal: 40),
                 child: Form(
                   key: _formKey,
                   child: Column(
@@ -107,6 +117,15 @@ class _BarcodeScanPageState extends State<BarcodeScanPage>
                         textAlign: TextAlign.center,
                       ),
                       SizedBox(height: 0.1.sh),
+                      // 학생증 번호 입력과 QR을 항상 나란히 둔다. 좁으면 통째로 축소.
+                      FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.center,
+                        children: [
+                          QrLoginPanel(onApproved: _handleQrApproved),
+                          const SizedBox(width: 60),
                       Column(
                         crossAxisAlignment: CrossAxisAlignment.center,
                         children: [
@@ -161,6 +180,9 @@ class _BarcodeScanPageState extends State<BarcodeScanPage>
                             ],
                           )
                         ],
+                      ),
+                        ],
+                      ),
                       ),
                     ],
                   )
