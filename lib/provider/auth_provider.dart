@@ -82,7 +82,8 @@ class AuthProvider with ChangeNotifier {
   bool get isLoggedIn => _isLoggedIn;
   bool get isGuestMode => _isGuestMode;
   bool get memberOnly => _memberOnly;
-  bool get isGuestCheckoutOnlyEnabled => !_memberOnly && _isGuestCheckoutOnlyEnabled;
+  bool get isGuestCheckoutOnlyEnabled =>
+      !_memberOnly && _isGuestCheckoutOnlyEnabled;
   List<CartItem> get cartItems => _cartItems;
 
   Future<void> _initialize() async {
@@ -130,12 +131,10 @@ class AuthProvider with ChangeNotifier {
       notifyListeners();
 
       final loginKey = _buildPrefetchKey(codeNumber, pin);
-      final prefetchedFuture = _prefetchedLoginKey == loginKey
-          ? _prefetchedLoginFuture
-          : null;
-      final prefetchedResult = _prefetchedLoginKey == loginKey
-          ? _prefetchedLoginResult
-          : null;
+      final prefetchedFuture =
+          _prefetchedLoginKey == loginKey ? _prefetchedLoginFuture : null;
+      final prefetchedResult =
+          _prefetchedLoginKey == loginKey ? _prefetchedLoginResult : null;
 
       final tokenResult = prefetchedResult ??
           (prefetchedFuture != null
@@ -153,30 +152,11 @@ class AuthProvider with ChangeNotifier {
         }
 
         notifyListeners();
-        return LoginResult(success: false, message: tokenResult.message ?? _error);
+        return LoginResult(
+            success: false, message: tokenResult.message ?? _error);
       }
 
-      await _authService.persistAccessToken(tokenResult.token!);
-
-      // userCode 저장 (accessToken은 loginForToken에서 이미 저장됨)
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.setString('userCode', codeNumber);
-
-      _memberSession++;
-      _memberLookupFailed = false;
-      _userInfo = UserInfo(
-        userCode: codeNumber,
-        userName: '',
-        userNumber: '',
-        userPoint: 0,
-      );
-      _isLoggedIn = true;
-      _isLoading = false;
-      _startSessionTimer();
-      notifyListeners();
-
-      // 백그라운드에서 사용자 정보(이름, 포인트) 로드
-      _loadUserInfoInBackground(codeNumber);
+      await _completeLogin(tokenResult.token!, codeNumber);
 
       return LoginResult(success: true);
     } catch (e) {
@@ -207,6 +187,39 @@ class AuthProvider with ChangeNotifier {
       notifyListeners();
       return LoginResult(success: false, message: _error);
     }
+  }
+
+  /// 토큰 저장 후 로그인 상태로 전환하고, 이름·포인트는 백그라운드에서 불러온다.
+  Future<void> _completeLogin(String token, String userCode) async {
+    await _authService.persistAccessToken(token);
+
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString('userCode', userCode);
+
+    _isGuestMode = false;
+    _error = null;
+    _memberSession++;
+    _memberLookupFailed = false;
+    _userInfo = UserInfo(
+      userCode: userCode,
+      userName: '',
+      userNumber: '',
+      userPoint: 0,
+    );
+    _isLoggedIn = true;
+    _isLoading = false;
+    _startSessionTimer();
+    notifyListeners();
+
+    _loadUserInfoInBackground(userCode);
+  }
+
+  /// QR(폰 승인)로 받은 토큰으로 로그인. 학생증 바코드가 없으므로 식별자로 [qrUserCode]를 쓴다.
+  static const String qrUserCode = 'QR';
+
+  Future<void> loginWithToken(String token) async {
+    _resetPrefetchedLogin();
+    await _completeLogin(token, qrUserCode);
   }
 
   void prefetchLogin(String codeNumber, String pin) {

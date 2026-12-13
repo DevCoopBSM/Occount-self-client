@@ -4,6 +4,16 @@ class ApiEndpoints {
   // POST /auth/kiosk/login — 인증 불필요, 응답 헤더에서 KIOSK_TOKEN 추출
   static const String login = '/auth/kiosk/login';
 
+  // POST /auth/kiosk/qr-sessions — X-Kiosk-Id 필요, QR 로그인 세션 발급
+  // 응답: { "sessionId", "qrUrl", "expiresAt" }
+  static const String createQrLoginSession = '/auth/kiosk/qr-sessions';
+
+  // GET /auth/kiosk/qr-sessions/{sessionId} — X-Kiosk-Id 필요, 승인 여부 조회
+  // 응답: { "status": PENDING | APPROVED | EXPIRED }
+  // APPROVED이면 로그인과 동일하게 Authorization 헤더에 Bearer 토큰이 담김
+  static String getQrLoginSession(String sessionId) =>
+      '/auth/kiosk/qr-sessions/$sessionId';
+
   // GET /users/pre-order-info — KIOSK_TOKEN 필요, 사용자 이름 조회
   static const String preOrderInfo = '/users/pre-order-info';
 
@@ -27,7 +37,8 @@ class ApiEndpoints {
   static String getOrderStatus(String orderId) => '/orders/$orderId';
 
   // GET /orders/{orderId}/stream — SSE 주문 상태 구독
-  static String getOrderStatusStream(String orderId) => '/orders/$orderId/stream';
+  static String getOrderStatusStream(String orderId) =>
+      '/orders/$orderId/stream';
 
   // POST /orders/{orderId}/cancel — 주문 취소 요청
   static String cancelOrder(String orderId) => '/orders/$orderId/cancel';
