@@ -5,6 +5,7 @@ import '../_constant/theme/devcoop_text_style.dart';
 import '../_constant/theme/devcoop_colors.dart';
 import 'package:provider/provider.dart';
 import '../../provider/auth_provider.dart';
+import '../components/member_mode_toggle.dart';
 import '../../main.dart';
 import 'widgets/qr_login_panel.dart';
 class BarcodeScanPage extends StatefulWidget {
@@ -190,13 +191,18 @@ class _BarcodeScanPageState extends State<BarcodeScanPage>
             ),
           ),
               const Positioned(
+                left: 20,
+                bottom: 20,
+                child: MemberModeToggle(),
+              ),
+              const Positioned(
                 right: 20,
                 bottom: 20,
                 child: SafeArea(
                   top: false,
                   left: false,
                   child: Text(
-                    '1.2.2+10 f0',
+                    '1.2.2+10 f1',
                     style: TextStyle(fontSize: 14, color: Colors.black54),
                   ),
                 ),
