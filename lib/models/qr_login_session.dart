@@ -27,6 +27,13 @@ class QrLoginSession {
     );
   }
 
+  /// Public session metadata only; the polling credential must not be serialized.
+  Map<String, dynamic> toJson() => {
+        'session_id': sessionId,
+        'qr_url': qrUrl,
+        'expires_at': expiresAt.toUtc().toIso8601String(),
+      };
+
   bool get isExpired => DateTime.now().isAfter(expiresAt);
 }
 

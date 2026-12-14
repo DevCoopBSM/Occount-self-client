@@ -15,6 +15,11 @@ void main() {
     expect(session.redemptionSecret, 'poll-only');
     expect(session.qrUrl, 'https://occount.bsm-aripay.kr/kiosk-login?session=abc123');
     expect(session.expiresAt.toUtc(), DateTime.utc(2026, 12, 13, 14, 28, 40));
+    expect(session.toJson(), {
+      'session_id': 'abc123',
+      'qr_url': session.qrUrl,
+      'expires_at': '2026-12-13T14:28:40.000Z',
+    });
   });
 
   test('비밀값 없는 이전 응답으로 폴링을 시작하지 않는다', () {
