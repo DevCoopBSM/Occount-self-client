@@ -8,6 +8,7 @@ import 'widgets/payment_item_header.dart';
 import 'widgets/payment_action_buttons.dart';
 import 'widgets/payment_summary.dart';
 import 'widgets/barcode_input.dart';
+import '../components/member_mode_toggle.dart';
 
 class PaymentPage extends StatefulWidget {
   const PaymentPage({Key? key}) : super(key: key);
@@ -91,6 +92,12 @@ class _PaymentPageState extends State<PaymentPage> {
                     ],
                   ),
                 ),
+                if (authProvider.isGuestMode)
+                  const Positioned(
+                    left: 20,
+                    bottom: 20,
+                    child: MemberModeToggle(),
+                  ),
               ],
             ),
           ),
