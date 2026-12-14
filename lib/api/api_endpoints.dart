@@ -5,7 +5,7 @@ class ApiEndpoints {
   static const String login = '/auth/kiosk/login';
 
   // POST /auth/kiosk/qr-sessions — X-Kiosk-Id 필요, QR 로그인 세션 발급
-  // 응답: { "sessionId", "qrUrl", "expiresAt" }
+  // 응답: { "session_id", "qr_url", "expires_at" } (201)
   static const String createQrLoginSession = '/auth/kiosk/qr-sessions';
 
   // GET /auth/kiosk/qr-sessions/{sessionId} — X-Kiosk-Id 필요, 승인 여부 조회
