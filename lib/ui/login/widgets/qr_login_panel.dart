@@ -139,7 +139,7 @@ class _QrLoginPanelState extends State<QrLoginPanel> {
     final session = _session;
     if (session != null) {
       return QrImageView(
-        data: session.qrUrl,
+        data: session.qrData,
         version: QrVersions.auto,
         size: _qrSize,
         padding: EdgeInsets.zero,
