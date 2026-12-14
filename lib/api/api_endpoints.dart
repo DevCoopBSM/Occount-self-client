@@ -5,10 +5,10 @@ class ApiEndpoints {
   static const String login = '/auth/kiosk/login';
 
   // POST /auth/kiosk/qr-sessions — X-Kiosk-Id 필요, QR 로그인 세션 발급
-  // 응답: { "session_id", "qr_url", "expires_at" } (201)
+  // 응답: { "session_id", "qr_url", "expires_at", "redemption_secret" } (201)
   static const String createQrLoginSession = '/auth/kiosk/qr-sessions';
 
-  // GET /auth/kiosk/qr-sessions/{sessionId} — X-Kiosk-Id 필요, 승인 여부 조회
+  // GET /auth/kiosk/qr-sessions/{sessionId} — X-Kiosk-Id 및 X-Kiosk-Redemption-Secret 필수
   // 응답: { "status": PENDING | APPROVED | EXPIRED }
   // APPROVED이면 로그인과 동일하게 Authorization 헤더에 Bearer 토큰이 담김
   static String getQrLoginSession(String sessionId) =>
