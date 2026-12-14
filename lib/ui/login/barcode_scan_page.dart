@@ -196,7 +196,7 @@ class _BarcodeScanPageState extends State<BarcodeScanPage>
                   top: false,
                   left: false,
                   child: Text(
-                    '1.2.1+9 f3',
+                    '1.2.2+10 f0',
                     style: TextStyle(fontSize: 14, color: Colors.black54),
                   ),
                 ),
