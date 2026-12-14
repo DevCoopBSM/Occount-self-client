@@ -4,7 +4,7 @@ class QrLoginSession {
   /// QR이 가리키는 폰 웹 주소. 필요하면 --dart-define=QR_LOGIN_URL=... 로 바꾼다.
   static const String webLoginUrl = String.fromEnvironment(
     'QR_LOGIN_URL',
-    defaultValue: 'https://app.devcoop.kr/',
+    defaultValue: 'https://app.devcoop.kr/kiosk-login',
   );
 
   final String sessionId;
@@ -42,7 +42,7 @@ class QrLoginSession {
     };
   }
 
-  /// QR에 그릴 주소. 예: https://app.devcoop.kr/?session=<sessionId>
+  /// QR에 그릴 주소. 예: https://app.devcoop.kr/kiosk-login?session=<sessionId>
   String get qrData => Uri.parse(webLoginUrl)
       .replace(queryParameters: {'session': sessionId}).toString();
 
