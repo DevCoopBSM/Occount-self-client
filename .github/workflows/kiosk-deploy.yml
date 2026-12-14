@@ -15,6 +15,16 @@ on:
       - 'shorebird.yaml'
       - '.github/workflows/kiosk-deploy.yml'
   workflow_dispatch:
+    inputs:
+      action:
+        description: 'release: 새 APK 릴리스 / patch: 현재 릴리스에 코드 패치'
+        type: choice
+        options: [release, patch]
+        default: release
+      allow_asset_diffs:
+        description: 'patch 전용. 라이선스 목록·아이콘 폰트처럼 무시해도 되는 에셋 변경이 있을 때만 켠다'
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -50,6 +60,17 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+          cache: gradle
+      # Gradle이 빌드 중 매번 내려받던 NDK·CMake·SDK 33을 캐시에서 복원한다.
+      # 버전은 Flutter(flutter.ndkVersion)와 플러그인 요구사항을 따르므로 Flutter 버전과 함께 키에 넣는다.
+      - name: Cache Android SDK components
+        uses: actions/cache@v4
+        with:
+          path: |
+            /usr/local/lib/android/sdk/ndk/28.2.13676358
+            /usr/local/lib/android/sdk/cmake/3.22.1
+            /usr/local/lib/android/sdk/platforms/android-33
+          key: android-sdk-ndk28.2.13676358-cmake3.22.1-p33-flutter${{ env.FLUTTER_VERSION }}
       - uses: android-actions/setup-android@v3
         with:
           packages: 'platform-tools platforms;android-36 build-tools;34.0.0'
@@ -66,6 +87,8 @@ jobs:
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           API_HOST: ${{ vars.KIOSK_API_HOST }}
           RELEASE_VERSION: ${{ vars.KIOSK_RELEASE_VERSION }}
+          DISPATCH_ACTION: ${{ inputs.action }}
+          ALLOW_ASSET_DIFFS: ${{ inputs.allow_asset_diffs }}
         run: |
           : "${SHOREBIRD_TOKEN:?Set the SHOREBIRD_TOKEN secret}"
           : "${ANDROID_KEYSTORE_BASE64:?Set the ANDROID_KEYSTORE_BASE64 secret}"
@@ -82,7 +105,7 @@ jobs:
           printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$ANDROID_KEYSTORE_PATH"
           unset ANDROID_KEYSTORE_BASE64
 
-          if [[ "$GITHUB_EVENT_NAME" == 'workflow_dispatch' ]]; then
+          if [[ "$GITHUB_EVENT_NAME" == 'workflow_dispatch' && "$DISPATCH_ACTION" == 'release' ]]; then
             shorebird release android --flutter-version="$FLUTTER_VERSION" --artifact=apk \
               --dart-define="API_HOST=$API_HOST"
           else
@@ -91,11 +114,16 @@ jobs:
               echo 'App version differs from the installed Shorebird release; publish and install the new APK first.' >&2
               exit 1
             fi
+            patch_args=()
+            if [[ "$GITHUB_EVENT_NAME" == 'workflow_dispatch' && "$ALLOW_ASSET_DIFFS" == 'true' ]]; then
+              # 에셋은 패치에 포함되지 않고 설치된 릴리스의 것이 그대로 쓰인다.
+              patch_args+=(--allow-asset-diffs)
+            fi
             shorebird patch android --release-version="$RELEASE_VERSION" --track=stable \
-              --dart-define="API_HOST=$API_HOST"
+              "${patch_args[@]}" --dart-define="API_HOST=$API_HOST"
           fi
       - name: Upload release APK
-        if: github.event_name == 'workflow_dispatch'
+        if: github.event_name == 'workflow_dispatch' && inputs.action == 'release'
         uses: actions/upload-artifact@v4
         with:
           name: kiosk-shorebird-release
