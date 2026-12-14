@@ -54,14 +54,15 @@ class AuthService {
 
   /// QR 로그인 세션 상태 조회.
   /// 승인되면 일반 로그인과 같이 Authorization 헤더로 토큰이 내려온다.
-  Future<QrLoginPollResult> pollQrLoginSession(String sessionId) async {
+  Future<QrLoginPollResult> pollQrLoginSession(QrLoginSession session) async {
     final request = http.Request(
       'GET',
       Uri.parse(
         '${_apiClient.apiConfig.API_HOST}'
-        '${ApiEndpoints.getQrLoginSession(sessionId)}',
+        '${ApiEndpoints.getQrLoginSession(session.sessionId)}',
       ),
     );
+    request.headers['X-Kiosk-Redemption-Secret'] = session.redemptionSecret;
     final streamed = await _apiClient.send(
       request,
       requiresAuth: false,

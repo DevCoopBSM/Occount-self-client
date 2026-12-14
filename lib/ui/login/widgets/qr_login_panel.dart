@@ -84,9 +84,8 @@ class _QrLoginPanelState extends State<QrLoginPanel> {
         return;
       }
 
-      final result = await context
-          .read<AuthService>()
-          .pollQrLoginSession(session.sessionId);
+      final result =
+          await context.read<AuthService>().pollQrLoginSession(session);
       if (_isDisposed || !identical(session, _session)) return;
 
       switch (result.status) {
