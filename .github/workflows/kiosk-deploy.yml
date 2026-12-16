@@ -13,19 +13,22 @@ on:
       - 'pubspec.yaml'
       - 'pubspec.lock'
       - 'shorebird.yaml'
-      - '.github/workflows/kiosk-deploy.yml'
       - '.github/scripts/deploy-headwind.sh'
   workflow_dispatch:
     inputs:
       action:
-        description: 'release: 새 APK 릴리스 / patch: 현재 릴리스에 코드 패치'
+        description: 'release: 새 APK / patch: 코드 패치 / publish-mdm: 기존 APK 배포'
         type: choice
-        options: [release, patch]
+        options: [release, patch, publish-mdm]
         default: release
       allow_asset_diffs:
         description: 'patch 전용. 라이선스 목록·아이콘 폰트처럼 무시해도 되는 에셋 변경이 있을 때만 켠다'
         type: boolean
         default: false
+      source_run_id:
+        description: 'publish-mdm 전용: 서명 APK를 만든 main 실행 ID'
+        type: string
+        required: false
 
 permissions:
   contents: read
@@ -39,6 +42,7 @@ concurrency:
 
 jobs:
   test:
+    if: github.event_name != 'workflow_dispatch' || inputs.action != 'publish-mdm'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -51,11 +55,17 @@ jobs:
 
   select:
     needs: test
-    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    if: >-
+      !cancelled() && github.ref == 'refs/heads/main' &&
+      (needs.test.result == 'success' || (github.event_name == 'workflow_dispatch' && inputs.action == 'publish-mdm'))
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
     outputs:
       release: ${{ steps.mode.outputs.release }}
       mdm_release: ${{ steps.mode.outputs.mdm_release }}
+      source_run_id: ${{ steps.mode.outputs.source_run_id }}
       apk_version: ${{ steps.mode.outputs.apk_version }}
     steps:
       - uses: actions/checkout@v4
@@ -68,17 +78,33 @@ jobs:
           BEFORE: ${{ github.event.before }}
           ACTION: ${{ inputs.action }}
           MDM_ENABLED: ${{ vars.KIOSK_MDM_ENABLED }}
+          SOURCE_RUN_ID: ${{ inputs.source_run_id }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           version=$(ruby -ryaml -e 'puts YAML.load_file("pubspec.yaml").fetch("version")')
           echo "apk_version=$version" >> "$GITHUB_OUTPUT"
-          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch && "$ACTION" == release ]]; then
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch && "$ACTION" == publish-mdm ]]; then
+            if [[ "$MDM_ENABLED" != true || ! "$SOURCE_RUN_ID" =~ ^[1-9][0-9]*$ ]]; then
+              echo 'Recovery requires KIOSK_MDM_ENABLED=true and a numeric source_run_id.' >&2
+              exit 1
+            fi
+            gh api "repos/$GITHUB_REPOSITORY/actions/runs/$SOURCE_RUN_ID" |
+              jq -e '.head_branch == "main" and .head_repository.full_name == .repository.full_name and
+                .path == ".github/workflows/kiosk-deploy.yml" and .conclusion == "success"' >/dev/null
+            echo "source_run_id=$SOURCE_RUN_ID" >> "$GITHUB_OUTPUT"
+            echo 'mdm_release=true' >> "$GITHUB_OUTPUT"
+          elif [[ "$GITHUB_EVENT_NAME" == workflow_dispatch && "$ACTION" == release ]]; then
             echo 'release=true' >> "$GITHUB_OUTPUT"
           elif [[ "$GITHUB_EVENT_NAME" == push ]]; then
             if ! git cat-file -e "$BEFORE:pubspec.yaml" 2>/dev/null; then
               git fetch --no-tags --depth=1 origin "$BEFORE"
             fi
             previous=$(git show "$BEFORE:pubspec.yaml" | ruby -ryaml -e 'puts YAML.safe_load(STDIN.read).fetch("version")')
-            if [[ "$version" != "$previous" && "$MDM_ENABLED" == true ]]; then
+            if [[ "$version" != "$previous" ]]; then
+              if [[ "$MDM_ENABLED" != true ]]; then
+                echo 'Version changed with MDM disabled. Run the release workflow to build the new APK.' >&2
+                exit 1
+              fi
               [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+\+([1-9][0-9]*)$ ]]
               [[ ${BASH_REMATCH[1]} -gt ${previous##*+} ]]
               echo 'release=true' >> "$GITHUB_OUTPUT"
@@ -88,7 +114,7 @@ jobs:
 
   verify-mdm:
     needs: select
-    if: vars.KIOSK_MDM_ENABLED == 'true' && needs.select.outputs.release != 'true'
+    if: vars.KIOSK_MDM_ENABLED == 'true' && needs.select.outputs.release != 'true' && needs.select.outputs.source_run_id == ''
     runs-on: [self-hosted, kiosk-mdm]
     steps:
       - uses: actions/checkout@v4
@@ -109,6 +135,7 @@ jobs:
     needs: [select, verify-mdm]
     if: >-
       !cancelled() && needs.select.result == 'success' &&
+      needs.select.outputs.source_run_id == '' &&
       (needs.select.outputs.release == 'true' || vars.KIOSK_MDM_ENABLED != 'true' || needs.verify-mdm.result == 'success')
     runs-on: ubuntu-latest
     steps:
@@ -189,8 +216,13 @@ jobs:
 
   publish-mdm:
     needs: [select, deploy]
-    if: needs.select.outputs.mdm_release == 'true'
+    if: >-
+      !cancelled() && needs.select.result == 'success' && needs.select.outputs.mdm_release == 'true' &&
+      (needs.deploy.result == 'success' || (needs.deploy.result == 'skipped' && needs.select.outputs.source_run_id != ''))
     runs-on: [self-hosted, kiosk-mdm]
+    permissions:
+      contents: read
+      actions: read
     steps:
       - uses: actions/checkout@v4
         with:
@@ -198,6 +230,8 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: kiosk-shorebird-release
+          github-token: ${{ github.token }}
+          run-id: ${{ needs.select.outputs.source_run_id || github.run_id }}
           path: ${{ runner.temp }}/kiosk-apk-${{ github.run_id }}
       - name: Assign APK in Headwind
         timeout-minutes: 10
