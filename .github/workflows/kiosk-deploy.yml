@@ -117,9 +117,15 @@ jobs:
     if: vars.KIOSK_MDM_ENABLED == 'true' && needs.select.outputs.release != 'true' && needs.select.outputs.source_run_id == ''
     runs-on: [self-hosted, kiosk-mdm]
     steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
+      - &fetch-mdm-script
+        name: Fetch Headwind script from workflow commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          curl -q --fail --silent --show-error --max-time 30 \
+            -H "Authorization: Bearer $GH_TOKEN" -H 'Accept: application/vnd.github.raw+json' \
+            "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/contents/.github/scripts/deploy-headwind.sh?ref=$GITHUB_SHA" \
+            -o "$RUNNER_TEMP/deploy-headwind-$GITHUB_RUN_ID.sh"
       - name: Verify patch target in Headwind
         timeout-minutes: 2
         env:
@@ -129,7 +135,7 @@ jobs:
           MDM_CONFIG_ID: ${{ vars.KIOSK_MDM_CONFIG_ID }}
           MDM_LOGIN: ${{ secrets.KIOSK_MDM_LOGIN }}
           MDM_PASSWORD: ${{ secrets.KIOSK_MDM_PASSWORD }}
-        run: bash .github/scripts/deploy-headwind.sh --check-assignment
+        run: bash "$RUNNER_TEMP/deploy-headwind-$GITHUB_RUN_ID.sh" --check-assignment
 
   deploy:
     needs: [select, verify-mdm]
@@ -224,9 +230,7 @@ jobs:
       contents: read
       actions: read
     steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
+      - *fetch-mdm-script
       - uses: actions/download-artifact@v4
         with:
           name: kiosk-shorebird-release
@@ -242,4 +246,4 @@ jobs:
           MDM_CONFIG_ID: ${{ vars.KIOSK_MDM_CONFIG_ID }}
           MDM_LOGIN: ${{ secrets.KIOSK_MDM_LOGIN }}
           MDM_PASSWORD: ${{ secrets.KIOSK_MDM_PASSWORD }}
-        run: bash .github/scripts/deploy-headwind.sh "$RUNNER_TEMP/kiosk-apk-$GITHUB_RUN_ID/app-release.apk"
+        run: bash "$RUNNER_TEMP/deploy-headwind-$GITHUB_RUN_ID.sh" "$RUNNER_TEMP/kiosk-apk-$GITHUB_RUN_ID/app-release.apk"
