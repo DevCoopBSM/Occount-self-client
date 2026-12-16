@@ -14,6 +14,7 @@ on:
       - 'pubspec.lock'
       - 'shorebird.yaml'
       - '.github/workflows/kiosk-deploy.yml'
+      - '.github/scripts/deploy-headwind.sh'
   workflow_dispatch:
     inputs:
       action:
@@ -32,6 +33,10 @@ permissions:
 env:
   FLUTTER_VERSION: '3.41.9'
 
+concurrency:
+  group: ${{ github.event_name == 'pull_request' && github.run_id || 'kiosk-production' }}
+  cancel-in-progress: false
+
 jobs:
   test:
     runs-on: ubuntu-latest
@@ -44,16 +49,68 @@ jobs:
           cache: true
       - run: flutter test
 
-  deploy:
+  select:
     needs: test
-    if: >-
-      github.ref == 'refs/heads/main' &&
-      (github.event_name == 'workflow_dispatch' ||
-       (github.event_name == 'push' && vars.KIOSK_RELEASE_VERSION != ''))
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
     runs-on: ubuntu-latest
-    concurrency:
-      group: kiosk-production
-      cancel-in-progress: false
+    outputs:
+      release: ${{ steps.mode.outputs.release }}
+      mdm_release: ${{ steps.mode.outputs.mdm_release }}
+      apk_version: ${{ steps.mode.outputs.apk_version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+      - name: Select release or patch
+        id: mode
+        shell: bash
+        env:
+          BEFORE: ${{ github.event.before }}
+          ACTION: ${{ inputs.action }}
+          MDM_ENABLED: ${{ vars.KIOSK_MDM_ENABLED }}
+        run: |
+          version=$(ruby -ryaml -e 'puts YAML.load_file("pubspec.yaml").fetch("version")')
+          echo "apk_version=$version" >> "$GITHUB_OUTPUT"
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch && "$ACTION" == release ]]; then
+            echo 'release=true' >> "$GITHUB_OUTPUT"
+          elif [[ "$GITHUB_EVENT_NAME" == push ]]; then
+            if ! git cat-file -e "$BEFORE:pubspec.yaml" 2>/dev/null; then
+              git fetch --no-tags --depth=1 origin "$BEFORE"
+            fi
+            previous=$(git show "$BEFORE:pubspec.yaml" | ruby -ryaml -e 'puts YAML.safe_load(STDIN.read).fetch("version")')
+            if [[ "$version" != "$previous" && "$MDM_ENABLED" == true ]]; then
+              [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+\+([1-9][0-9]*)$ ]]
+              [[ ${BASH_REMATCH[1]} -gt ${previous##*+} ]]
+              echo 'release=true' >> "$GITHUB_OUTPUT"
+              echo 'mdm_release=true' >> "$GITHUB_OUTPUT"
+            fi
+          fi
+
+  verify-mdm:
+    needs: select
+    if: vars.KIOSK_MDM_ENABLED == 'true' && needs.select.outputs.release != 'true'
+    runs-on: [self-hosted, kiosk-mdm]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify patch target in Headwind
+        timeout-minutes: 2
+        env:
+          APK_VERSION: ${{ needs.select.outputs.apk_version }}
+          MDM_URL: ${{ vars.KIOSK_MDM_URL }}
+          MDM_APP_ID: ${{ vars.KIOSK_MDM_APP_ID }}
+          MDM_CONFIG_ID: ${{ vars.KIOSK_MDM_CONFIG_ID }}
+          MDM_LOGIN: ${{ secrets.KIOSK_MDM_LOGIN }}
+          MDM_PASSWORD: ${{ secrets.KIOSK_MDM_PASSWORD }}
+        run: bash .github/scripts/deploy-headwind.sh --check-assignment
+
+  deploy:
+    needs: [select, verify-mdm]
+    if: >-
+      !cancelled() && needs.select.result == 'success' &&
+      (needs.select.outputs.release == 'true' || vars.KIOSK_MDM_ENABLED != 'true' || needs.verify-mdm.result == 'success')
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -86,8 +143,8 @@ jobs:
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           API_HOST: ${{ vars.KIOSK_API_HOST }}
-          RELEASE_VERSION: ${{ vars.KIOSK_RELEASE_VERSION }}
-          DISPATCH_ACTION: ${{ inputs.action }}
+          APK_VERSION: ${{ needs.select.outputs.apk_version }}
+          BUILD_RELEASE: ${{ needs.select.outputs.release }}
           ALLOW_ASSET_DIFFS: ${{ inputs.allow_asset_diffs }}
         run: |
           : "${SHOREBIRD_TOKEN:?Set the SHOREBIRD_TOKEN secret}"
@@ -105,27 +162,50 @@ jobs:
           printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$ANDROID_KEYSTORE_PATH"
           unset ANDROID_KEYSTORE_BASE64
 
-          if [[ "$GITHUB_EVENT_NAME" == 'workflow_dispatch' && "$DISPATCH_ACTION" == 'release' ]]; then
+          icon_args=()
+          # Keep the full icon font identical across Dart patches for build 11 onward.
+          if [[ "${APK_VERSION##*+}" -ge 11 ]]; then
+            icon_args+=(--no-tree-shake-icons)
+          fi
+          if [[ "$BUILD_RELEASE" == true ]]; then
             shorebird release android --flutter-version="$FLUTTER_VERSION" --artifact=apk \
-              --dart-define="API_HOST=$API_HOST"
+              "${icon_args[@]}" --dart-define="API_HOST=$API_HOST"
           else
-            version="$(ruby -ryaml -e 'puts YAML.load_file("pubspec.yaml").fetch("version")')"
-            if [[ "$version" != "$RELEASE_VERSION" ]]; then
-              echo 'App version differs from the installed Shorebird release; publish and install the new APK first.' >&2
-              exit 1
-            fi
             patch_args=()
             if [[ "$GITHUB_EVENT_NAME" == 'workflow_dispatch' && "$ALLOW_ASSET_DIFFS" == 'true' ]]; then
               # 에셋은 패치에 포함되지 않고 설치된 릴리스의 것이 그대로 쓰인다.
               patch_args+=(--allow-asset-diffs)
             fi
-            shorebird patch android --release-version="$RELEASE_VERSION" --track=stable \
-              "${patch_args[@]}" --dart-define="API_HOST=$API_HOST"
+            shorebird patch android --release-version="$APK_VERSION" --track=stable \
+              "${patch_args[@]}" "${icon_args[@]}" --dart-define="API_HOST=$API_HOST"
           fi
       - name: Upload release APK
-        if: github.event_name == 'workflow_dispatch' && inputs.action == 'release'
+        if: needs.select.outputs.release == 'true'
         uses: actions/upload-artifact@v4
         with:
           name: kiosk-shorebird-release
           path: build/app/outputs/flutter-apk/app-release.apk
           if-no-files-found: error
+
+  publish-mdm:
+    needs: [select, deploy]
+    if: needs.select.outputs.mdm_release == 'true'
+    runs-on: [self-hosted, kiosk-mdm]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: kiosk-shorebird-release
+          path: ${{ runner.temp }}/kiosk-apk-${{ github.run_id }}
+      - name: Assign APK in Headwind
+        timeout-minutes: 10
+        env:
+          APK_VERSION: ${{ needs.select.outputs.apk_version }}
+          MDM_URL: ${{ vars.KIOSK_MDM_URL }}
+          MDM_APP_ID: ${{ vars.KIOSK_MDM_APP_ID }}
+          MDM_CONFIG_ID: ${{ vars.KIOSK_MDM_CONFIG_ID }}
+          MDM_LOGIN: ${{ secrets.KIOSK_MDM_LOGIN }}
+          MDM_PASSWORD: ${{ secrets.KIOSK_MDM_PASSWORD }}
+        run: bash .github/scripts/deploy-headwind.sh "$RUNNER_TEMP/kiosk-apk-$GITHUB_RUN_ID/app-release.apk"

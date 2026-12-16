@@ -51,9 +51,12 @@ flutter run --dart-define=API_HOST=http://YOUR_SERVER_IP/api/v3
 
 - GitHub Actions의 `Kiosk CI/CD`를 `main`에서 수동 실행하면 Shorebird Android 릴리즈를 생성하고 `kiosk-shorebird-release` 아티팩트에 APK를 올립니다. 최초 APK는 기기에 수동 설치합니다.
 - Actions Secrets: `SHOREBIRD_TOKEN`, `ANDROID_KEYSTORE_BASE64`, `ANDROID_STORE_PASSWORD`, `ANDROID_KEY_PASSWORD`, `ANDROID_KEY_ALIAS`. Actions Variable: `KIOSK_API_HOST`. 키스토어와 비밀번호는 저장소에 커밋하지 않습니다.
-- 새 APK 설치를 확인한 뒤에만 Actions Variable `KIOSK_RELEASE_VERSION`을 설치 버전(예: `1.2.1+9`)으로 설정합니다. 이후 배포 대상 변경이 `main`에 들어오면 테스트 통과 후 해당 버전의 `stable`에 Dart 패치를 게시합니다. 앱은 시작할 때 패치를 받고 다음 실행에 적용합니다.
-- 네이티브 코드, 에셋, Flutter 버전 변경은 새 버전의 APK를 수동으로 배포해야 합니다. 설치 확인 후 `KIOSK_RELEASE_VERSION`을 새 버전으로 갱신합니다.
-- 학생증 바코드 입력 화면 우측 하단에는 릴리즈 버전과 패치 표기를 함께 표시합니다(현재 `1.2.1+9 f2`).
+- `main`에 Dart 변경을 병합하면 `pubspec.yaml`의 버전을 대상으로 Shorebird `stable` 패치를 게시합니다. MDM 자동 배포가 켜져 있으면 그 버전이 `Managed Launcher`에 설치 대상으로 지정된 경우에만 게시합니다. `KIOSK_RELEASE_VERSION`은 사용하지 않습니다. 앱은 시작할 때 패치를 받고 다음 실행에 적용합니다.
+- Headwind 자동 배포를 쓰려면 내부망 전용 Linux self-hosted 러너에 `kiosk-mdm` 라벨을 붙이고 `bash`, `curl`, `jq`, `openssl`, `xxd`를 준비합니다. 신뢰할 수 있는 HTTPS 콘솔 주소와 앱·설정 ID를 `KIOSK_MDM_URL`, `KIOSK_MDM_APP_ID`, `KIOSK_MDM_CONFIG_ID`에, 전용 배포 계정은 Secrets `KIOSK_MDM_LOGIN`, `KIOSK_MDM_PASSWORD`에 설정합니다.
+  러너가 Headwind와 같은 서버에서 실행되면 `KIOSK_MDM_URL=http://127.0.0.1:8080`을 사용합니다. 이 주소는 프록시를 거치지 않으며 별도의 Caddy나 CA 인증서가 필요하지 않습니다. 다른 주소는 HTTPS만 허용합니다.
+- `Managed Launcher`에 배포 대상 기기만 있는지 확인하고 Occount Kiosk의 **Run after installation**을 켭니다. `KIOSK_MDM_ENABLED=true`를 설정한 뒤 빌드 번호를 올리는 PR을 병합하면 서명 APK가 `Managed Launcher`에 지정됩니다. 이 성공은 서버 설정 반영을 의미하며, 기기 설치와 앱 재실행은 별도로 확인합니다.
+- 네이티브 코드·에셋·Flutter 변경에는 새 APK가 필요합니다. 빌드 11부터는 릴리스와 패치에 전체 Material 아이콘 폰트를 사용합니다. MDM 자동 배포를 사용하지 않으면 수동 릴리스와 설치 경로가 유지됩니다.
+- 학생증 바코드 입력 화면 우측 하단에는 릴리스 버전과 패치 표기를 함께 표시합니다(현재 `1.2.3+11 f0`).
 - 로컬 릴리즈 빌드에는 `ANDROID_KEYSTORE_PATH`, `ANDROID_STORE_PASSWORD`, `ANDROID_KEY_PASSWORD`, `ANDROID_KEY_ALIAS` 환경 변수가 필요합니다.
 
 ## API 연동
